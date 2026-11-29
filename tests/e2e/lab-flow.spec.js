@@ -5,6 +5,7 @@ test('two researchers create a lab, join, publish and update its public page', a
   const contexts = [];
   const errors = [];
   const unexpected = [];
+  let unavailableRepo = null;
   async function newUser() {
     const context = await browser.newContext({...info.project.use, baseURL: origin});
     contexts.push(context);
@@ -20,7 +21,9 @@ test('two researchers create a lab, join, publish and update its public page', a
         }]}});
       }
       if (url.origin === 'https://pds.example.test' && url.pathname === '/xrpc/com.atproto.repo.listRecords') {
-        const response = await context.request.get('/__test__/records', {params: {repo: url.searchParams.get('repo')}});
+        const repo = url.searchParams.get('repo');
+        if (repo === unavailableRepo) return route.fulfill({status: 503, json: {error: 'Unavailable'}});
+        const response = await context.request.get('/__test__/records', {params: {repo}});
         return route.fulfill({json: await response.json()});
       }
       unexpected.push(url.origin + url.pathname);
@@ -119,21 +122,47 @@ test('two researchers create a lab, join, publish and update its public page', a
     await visitor.goto(profileURL);
     await expect(visitor.locator('#publication-list')).toContainText('Shared lab research');
     await expect(visitor.locator('#affiliations')).toContainText(editedName);
+    const accountURL = await visitor.locator('#researcher-account a').getAttribute('href');
+    const memberRepo = decodeURIComponent(new URL(accountURL).pathname.split('/').pop());
+    const publications = visitor.locator('#publication-list');
+    const status = visitor.locator('#sync-status');
+    const refresh = visitor.getByRole('button', {name: 'Refresh', exact: true});
 
+    unavailableRepo = memberRepo;
+    await visitor.goto(labURL);
+    await expect(status).toContainText('Some accounts unavailable');
+    await expect(publications).toContainText('Shared lab research');
+    await expect(publications).toContainText('Stale (server unavailable)');
+    unavailableRepo = null;
+    await refresh.click();
+    await expect(status).toBeEmpty();
+    await expect(publications).toContainText('Shared lab research');
+    await expect(publications).not.toContainText('Stale');
+
+    unavailableRepo = memberRepo;
     await member.reload();
     await expect(member.locator('#my-labs')).toContainText(editedName);
     member.once('dialog', dialog => dialog.accept());
     await member.getByRole('button', {name: 'Leave lab', exact: true}).last().click();
     await expect(member.locator('#my-labs')).not.toContainText(editedName);
-    await visitor.goto(labURL);
+    await refresh.click();
     await expect(visitor.locator('#lab-members')).not.toContainText('Lab Member');
     await expect(visitor.locator('#publication-list')).toContainText('No publications added yet.');
     await visitor.goto(profileURL);
     await expect(visitor.locator('#publication-list')).toContainText('Shared lab research');
+    await expect(publications).toContainText('Stale (server unavailable)');
     // Clean up the simulated PDS for the next viewport's independent run.
     member.once('dialog', dialog => dialog.accept());
     await member.locator('#own-papers').getByRole('button', {name: 'Remove', exact: true}).click();
     await expect(member.locator('#own-papers')).not.toContainText('Shared lab research');
+    unavailableRepo = null;
+    await refresh.click();
+    await expect(status).toHaveText('No ATProto publications added yet.');
+    await expect(publications).not.toContainText('Shared lab research');
+    unavailableRepo = memberRepo;
+    await refresh.click();
+    await expect(status).toContainText('Publication servers unavailable');
+    await expect(publications).not.toContainText('Shared lab research');
     expect(errors).toEqual([]);
     expect(unexpected).toEqual([]);
   } finally {

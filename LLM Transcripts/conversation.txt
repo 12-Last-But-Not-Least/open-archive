@@ -1,11 +1,51 @@
 Open Archive — development conversation
 
-Exported from the saved chat history in chronological order; timestamps are UTC.
+New conversation groups are added at the top. Messages within each group are chronological. Timestamps are UTC.
 Includes user messages, assistant replies, and progress updates describing actions.
 Internal instructions, reasoning, raw tool calls/results, and image files are omitted.
 Local user-directory prefixes and credential-shaped strings are redacted. Images are marked.
 Statements reflect what was said at the time, including plans, corrections, and later changes.
 Snapshot includes messages saved when the export ran; later replies appear in the next export.
+
+User — 2026-11-23T00:07:52.118Z
+
+Please solve this issue locally and do not commit yet [https://github.com/12-Last-But-Not-Least/open-archive/issues/14](https://github.com/12-Last-But-Not-Least/open-archive/issues/14)
+
+--------------------
+
+Assistant (progress update) — 2026-11-23T00:07:54.397Z
+
+I’ll read issue #14, inspect the relevant code, and verify the fix locally. I’ll leave the changes uncommitted.
+
+--------------------
+
+Assistant (progress update) — 2026-11-23T00:08:42.224Z
+
+The public feed currently drops an account’s papers whenever its server fails. I’ll cache each account’s last successful result in the visitor’s browser, apply current lab membership on every refresh, and use fresh metadata when a coauthor’s record is available.
+
+--------------------
+
+Assistant (progress update) — 2026-11-23T00:11:02.116Z
+
+All 37 JavaScript tests passed. The new tests cover a failed pagination request and fresh coauthor records taking precedence. I’m now checking the full visitor flow on desktop and mobile.
+
+--------------------
+
+Assistant (progress update) — 2026-11-23T00:13:08.946Z
+
+The desktop browser test passed. It confirmed that a cached paper survives an outage, loses its stale label after retry, leaves the lab feed when the member departs, and stays gone after a successful refresh confirms deletion.
+
+--------------------
+
+Assistant — 2026-11-23T00:14:36.315Z
+
+Fixed [issue #14](https://github.com/12-Last-But-Not-Least/open-archive/issues/14) locally. The public feed caches each account’s last successful publication list in the visitor’s browser and marks cached papers as stale during an outage. A successful refresh clears the stale label and removes deleted papers. Lab feeds continue to use current membership.
+
+All 37 JavaScript tests, 70 Python tests, and 48 Playwright tests passed, including outage and recovery checks on desktop and mobile.
+
+The conversation transcript was refreshed. Nothing was committed or pushed.
+
+--------------------
 
 User — 2026-11-17T00:24:48.876Z
 
