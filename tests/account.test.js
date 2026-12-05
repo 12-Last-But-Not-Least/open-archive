@@ -259,3 +259,31 @@ test("invitation highlights the current onboarding step", async () => {
     });
   }
 });
+
+test("ownership transfer requires confirmation and refreshes roles", async () => {
+  const ui = account();
+  ui.run(`session.user = {did: "did:owner"}; var lab = {id: "test-lab", name: "Test Lab", institution: "University", role: "owner", people: [{did: "did:owner", name: "Owner", role: "owner"}, {did: "did:member", name: "Member", handle: "member.bsky.social", role: "member"}]}; var transfers = []; var confirmation = ""; var accepted = false; confirm = message => { confirmation = message; return accepted; }; api = async (path, method, body) => { if (path === "/api/my-labs") return {labs: [lab]}; if (path === "/api/labs/test-lab/transfer") { transfers.push({method, did: body.did}); lab.role = "admin"; lab.people[0].role = "admin"; lab.people[1].role = "owner"; return {ok: true}; } throw new Error("Unexpected API request: " + path); };`);
+  function findTransfer(element) {
+    if (element.textContent === "Transfer ownership") return element;
+    for (const child of element.children || []) {
+      const found = findTransfer(child);
+      if (found) return found;
+    }
+  }
+  await ui.run("loadLabs()");
+  const button = findTransfer(ui.get("#my-labs"));
+  assert.ok(button);
+  await button.listeners.click();
+  assert.equal(ui.run("transfers.length"), 0);
+  assert.match(ui.run("confirmation"), /Member/);
+  assert.match(ui.run("confirmation"), /@member\.bsky\.social/);
+  assert.match(ui.run("confirmation"), /You will become an admin/);
+  ui.run("accepted = true;");
+  await button.listeners.click();
+  assert.equal(ui.run("transfers.length"), 1);
+  assert.equal(ui.run("transfers[0].method"), "POST");
+  assert.equal(ui.run("transfers[0].did"), "did:member");
+  assert.equal(ui.get("#my-labs").children[0].children[1].textContent, "Your role: admin");
+  assert.equal(findTransfer(ui.get("#my-labs")), undefined);
+  assert.match(ui.get("#status").textContent, /Ownership transferred to Member/);
+});

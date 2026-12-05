@@ -542,6 +542,12 @@ async function loadLabs() {
       };
       if (person.role !== "owner" && lab.role === "owner") {
         row.append(action(person.role === "admin" ? "Remove admin access" : "Make admin", () => change(person.role === "admin" ? "member" : "admin")));
+        row.append(action("Transfer ownership", async () => {const identity = person.name + " (" + (person.handle ? "@" + person.handle : person.did) + ")";
+          if (!confirm("Transfer ownership of " + lab.name + " to " + identity + "? You will become an admin.")) return;
+          await api("/api/labs/" + lab.id + "/transfer", "POST", {did: person.did});
+          await loadLabs();
+          status("Ownership transferred to " + identity + ". You are now an admin.");
+        }));
       }
       const self = person.did === session.user.did;
       if (person.role !== "owner" && (self || lab.role === "owner" || (lab.role === "admin" && person.role === "member"))) {
