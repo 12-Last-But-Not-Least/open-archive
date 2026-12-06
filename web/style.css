@@ -68,13 +68,53 @@ a:hover { text-decoration-thickness: .14em; }
 :focus-visible { outline: 3px solid var(--prussian-blue); outline-offset: 3px; }
 nav :focus-visible { outline-color: var(--orange); }
 
-button[type="submit"], .join-lab {
+/* Landing page */
+main:has(.primary-link) > h1 {
+  max-width: 13ch;
+  font-size: clamp(3rem, 7vw, 6rem);
+  line-height: 1.02;
+}
+
+main:has(.primary-link) > h1 + p { max-width: 47ch; font-size: 1.2rem; }
+p:has(> .primary-link) { margin-top: 1.5rem; font-size: 0; }
+p:has(> .primary-link) a { display: inline-block; margin: .25rem 1.25rem .25rem 0; font-size: 1rem; }
+
+.primary-link, button[type="submit"], .join-lab {
   border: 1px solid var(--orange);
   border-radius: .45rem;
   background: var(--orange);
   color: var(--black);
   font-weight: 650;
 }
+
+.primary-link { padding: .65rem 1.1rem; text-decoration: none; }
+.primary-link:hover { text-decoration: underline; }
+
+section[aria-labelledby="how-it-works"] {
+  margin-top: clamp(2.5rem, 6vw, 5rem);
+  padding: clamp(1.25rem, 3vw, 2.25rem);
+  border-radius: .75rem;
+  background: var(--alabaster-grey);
+}
+
+#how-it-works + ol {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.25rem;
+  padding: 0;
+  list-style-position: inside;
+}
+
+#how-it-works + ol li {
+  padding: 1.25rem;
+  border-radius: .4rem;
+  background: var(--white);
+}
+
+#how-it-works + ol li::marker { color: var(--prussian-blue); font-weight: 700; }
+#how-it-works + ol strong { color: var(--prussian-blue); }
+#how-it-works + ol strong::after { content: ""; display: block; margin-bottom: .5rem; }
+#how-it-works ~ p { font-size: .925rem; }
 
 /* Directories, profiles and publications */
 .profile { border-left: .3rem solid var(--orange); padding-left: 1.25rem; }
@@ -140,5 +180,6 @@ summary { color: var(--prussian-blue); font-weight: 600; cursor: pointer; }
 @media (max-width: 42rem) {
   nav { gap: .25rem 1rem; }
   nav a:first-child { flex-basis: 100%; }
+  #how-it-works + ol { grid-template-columns: 1fr; gap: .75rem; }
   form input:not([type="checkbox"], [type="radio"], [type="hidden"]) { width: 100%; }
 }
