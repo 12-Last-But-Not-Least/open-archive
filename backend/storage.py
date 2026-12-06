@@ -57,18 +57,22 @@ class Database:
                     ON directory_entries(owner) WHERE kind = 'researchers';
                 CREATE TABLE IF NOT EXISTS lab_members (
                     lab_id TEXT NOT NULL, did TEXT NOT NULL, role TEXT NOT NULL,
+                    joined_at TEXT,
                     PRIMARY KEY(lab_id, did)
                 );
                 CREATE TABLE IF NOT EXISTS lab_invites (
                     lab_id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE
                 );
             """)
-            db.execute("INSERT OR IGNORE INTO lab_members SELECT id, owner, 'owner' FROM directory_entries WHERE kind = 'labs'")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(lab_members)")}
+            if "joined_at" not in columns:
+                db.execute("ALTER TABLE lab_members ADD COLUMN joined_at TEXT")
+            db.execute("INSERT OR IGNORE INTO lab_members (lab_id, did, role) SELECT id, owner, 'owner' FROM directory_entries WHERE kind = 'labs'")
             if migrate_members:
                 labs = {row["id"] for row in db.execute("SELECT id FROM directory_entries WHERE kind='labs'")}
                 for row in db.execute("SELECT owner, value FROM directory_entries WHERE kind='researchers'").fetchall():
                     for lab_id in set(json.loads(row["value"]).get("labIds", [])) & labs:
-                        db.execute("INSERT OR IGNORE INTO lab_members VALUES (?, ?, 'member')", (lab_id, row["owner"]))
+                        db.execute("INSERT OR IGNORE INTO lab_members (lab_id, did, role) VALUES (?, ?, 'member')", (lab_id, row["owner"]))
         os.chmod(self.path, 0o600)
 
     def connect(self):
@@ -117,14 +121,15 @@ class Database:
                 return [dict(row) for row in db.execute("SELECT * FROM lab_members")]
             return [dict(row) for row in db.execute("SELECT * FROM lab_members WHERE lab_id = ?", (lab_id,))]
 
-    def create_lab(self, identifier, owner, value):
+    def create_lab(self, identifier, owner, value, joined_at=None):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             if (db.execute("SELECT 1 FROM directory_entries WHERE kind='labs' AND id=?", (identifier,)).fetchone()
                     or lab_name_taken(db, value.get("name"), value.get("institution"))):
                 raise ValueError("This lab is already listed.")
             db.execute("INSERT INTO directory_entries VALUES ('labs', ?, ?, ?)", (identifier, owner, json.dumps(value)))
-            db.execute("INSERT INTO lab_members VALUES (?, ?, 'owner')", (identifier, owner))
+            db.execute("INSERT INTO lab_members (lab_id, did, role, joined_at) VALUES (?, ?, 'owner', ?)",
+                       (identifier, owner, joined_at))
 
     def edit_lab(self, lab_id, actor, details):
         with self.connect() as db:
@@ -145,7 +150,7 @@ class Database:
                        (json.dumps(lab), lab_id))
             return lab
 
-    def manage_lab(self, lab_id, actor, action, target=None, token=None):
+    def manage_lab(self, lab_id, actor, action, target=None, token=None, joined_at=None):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             lab = db.execute("SELECT 1 FROM directory_entries WHERE kind='labs' AND id=?", (lab_id,)).fetchone()
@@ -157,7 +162,8 @@ class Database:
                 invite = db.execute("SELECT 1 FROM lab_invites WHERE lab_id=? AND token=?", (lab_id, token)).fetchone()
                 if not invite:
                     raise ValueError("This invitation is invalid. Ask the lab admin for a new link.")
-                db.execute("INSERT OR IGNORE INTO lab_members VALUES (?, ?, 'member')", (lab_id, actor))
+                db.execute("INSERT OR IGNORE INTO lab_members (lab_id, did, role, joined_at) VALUES (?, ?, 'member', ?)",
+                           (lab_id, actor, joined_at))
                 return
             if action == "invite":
                 if role not in ("owner", "admin"):
@@ -167,6 +173,11 @@ class Database:
             member = db.execute("SELECT role FROM lab_members WHERE lab_id=? AND did=?", (lab_id, target)).fetchone()
             if not member:
                 raise ValueError("Member not found.")
+            if action == "joined_at":
+                if role != "owner":
+                    raise ValueError("Only the lab owner can change join dates.")
+                db.execute("UPDATE lab_members SET joined_at=? WHERE lab_id=? AND did=?", (joined_at, lab_id, target))
+                return
             if member["role"] == "owner":
                 raise ValueError("The lab owner cannot be removed or demoted.")
             if action == "remove":

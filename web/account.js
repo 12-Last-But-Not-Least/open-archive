@@ -14,6 +14,64 @@ function keys(paper) {
   return result.length ? result : [paper.url];
 }
 
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function formatJoinedAt(value) {
+  if (typeof value !== "string" || !/^(?:19\d{2}|20\d{2}|2100)-(?:0[1-9]|1[0-2])$/.test(value)) return "";
+  const [year, month] = value.split("-");
+  return "Joined " + SHORT_MONTHS[Number(month) - 1] + " " + year;
+}
+
+function currentMonthYear() {
+  const now = new Date();
+  return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
+}
+
+function joinDateControls(initialValue, {required = false, monthLabel = "Join month", yearLabel = "Join year"} = {}) {
+  const [initialYear = "", initialMonth = ""] = typeof initialValue === "string" && /^\d{4}-\d{2}$/.test(initialValue)
+    ? initialValue.split("-") : [];
+  const monthSelect = node("select");
+  monthSelect.setAttribute("aria-label", monthLabel);
+  monthSelect.required = required;
+  if (!required) {
+    const emptyOption = node("option", "All dates (no cutoff)");
+    emptyOption.value = "";
+    monthSelect.append(emptyOption);
+  }
+  MONTHS.forEach((name, index) => {
+    const option = node("option", name);
+    option.value = String(index + 1).padStart(2, "0");
+    monthSelect.append(option);
+  });
+  monthSelect.value = initialMonth;
+
+  const yearInput = node("input");
+  yearInput.type = "number";
+  yearInput.min = "1900";
+  yearInput.max = "2100";
+  yearInput.step = "1";
+  yearInput.placeholder = "YYYY";
+  yearInput.className = "join-year";
+  yearInput.setAttribute("aria-label", yearLabel);
+  yearInput.required = required;
+  yearInput.value = initialYear;
+
+  const read = () => {
+    const month = String(monthSelect.value || "").trim();
+    const year = String(yearInput.value || "").trim();
+    if (!month && !year) {
+      if (required) throw new Error("Choose the month and year you joined the lab.");
+      return "";
+    }
+    if (!/^(?:0[1-9]|1[0-2])$/.test(month) || !/^(?:19\d{2}|20\d{2}|2100)$/.test(year)) {
+      throw new Error("Enter a valid month and 4-digit year (1900–2100).");
+    }
+    return year + "-" + month;
+  };
+  return {monthSelect, yearInput, read};
+}
+
 function node(tag, text) {
   const el = document.createElement(tag);
   if (text) el.textContent = text;
@@ -435,18 +493,29 @@ async function renderInvitation() {
     if (!session.user) target.append(node("p", "Sign in to join this lab."));
     else if (!session.researcher) target.append(node("p", "Create your researcher profile below or choose your author name from a paper, then join the lab."));
     else {
+      const form = node("form");
+      form.className = "join-lab-form";
+      const controls = joinDateControls(currentMonthYear(), {required: true});
+      const fields = node("p");
+      fields.className = "join-date-fields";
+      fields.append(node("span", "Joined lab "), controls.monthSelect, " ", controls.yearInput);
       const join = node("button", "Join lab");
       join.className = "join-lab";
-      join.type = "button";
-      join.addEventListener("click", () => run(join, async () => {
-        await api("/api/labs/" + lab.id + "/join", "POST", {token});
-        sessionStorage.removeItem("lab-invite");
-        history.replaceState(null, "", "/account/");
-        await renderInvitation();
-        await loadLabs();
-        status("Joined " + lab.name + ".");
-      }));
-      target.append(join);
+      join.type = "submit";
+      form.addEventListener("submit", event => {
+        event.preventDefault();
+        run(join, async () => {
+          const joinedAt = controls.read();
+          await api("/api/labs/" + lab.id + "/join", "POST", {token, joinedAt});
+          sessionStorage.removeItem("lab-invite");
+          history.replaceState(null, "", "/account/");
+          await renderInvitation();
+          await loadLabs();
+          status("Joined " + lab.name + ".");
+        });
+      });
+      form.append(fields, node("p", "Publications after this month and year will appear on the lab page."), join);
+      target.append(form);
     }
   } catch (error) {
     target.append(node("p", error.message));
@@ -535,9 +604,11 @@ async function loadLabs() {
       }), invite);
     }
     for (const person of lab.people) {
-      const row = node("p", person.name + (person.detail ? " " + person.detail : "") + " (" + person.role + ") ");
-      const change = async actionName => {
-        await api("/api/labs/" + lab.id + "/members", "POST", {did: person.did, action: actionName});
+      const joinedLabel = formatJoinedAt(person.joinedAt);
+      const meta = [person.role, joinedLabel].filter(Boolean).join(" · ");
+      const row = node("p", person.name + (person.detail ? " " + person.detail : "") + " (" + meta + ") ");
+      const change = async (actionName, extra = {}) => {
+        await api("/api/labs/" + lab.id + "/members", "POST", {did: person.did, action: actionName, ...extra});
         await loadLabs();
       };
       if (person.role !== "owner" && lab.role === "owner") {
@@ -550,6 +621,39 @@ async function loadLabs() {
         }));
       }
       section.append(row);
+      if (lab.role === "owner") {
+        const details = node("details");
+        details.className = "member-join-date";
+        details.append(node("summary", person.joinedAt ? "Edit join date for " + person.name : "Set join date for " + person.name));
+        const form = node("form");
+        const controls = joinDateControls(person.joinedAt || "", {
+          required: false,
+          monthLabel: "Join month for " + person.name,
+          yearLabel: "Join year for " + person.name,
+        });
+        const save = node("button", "Save join date");
+        save.type = "submit";
+        form.addEventListener("submit", event => {
+          event.preventDefault();
+          run(save, async () => {
+            const joinedAt = controls.read();
+            await change("joined_at", {joinedAt});
+            status("Join date updated.");
+          });
+        });
+        const fields = node("p");
+        fields.className = "join-date-fields";
+        fields.append(controls.monthSelect, " ", controls.yearInput, " ", save);
+        if (person.joinedAt) {
+          fields.append(" ", action("Clear join date", async () => {
+            await change("joined_at", {joinedAt: ""});
+            status("Join date cleared.");
+          }));
+        }
+        form.append(fields);
+        details.append(form);
+        section.append(details);
+      }
     }
     target.append(section);
   }

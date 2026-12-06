@@ -49,8 +49,26 @@ export function mergePublications(imported, live) {
   return [...papers.values()].sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
 }
 
-export function filterPublications(papers, page, id, memberIds) {
-  if (page === "lab" && memberIds) return papers.filter(paper => paper.researcherIds.some(id => memberIds.includes(id)));
+export function publicationMonth(publishedAt) {
+  if (typeof publishedAt !== "string") return null;
+  const time = Date.parse(publishedAt);
+  if (!Number.isFinite(time)) return null;
+  const date = new Date(time);
+  return date.getUTCFullYear() + "-" + String(date.getUTCMonth() + 1).padStart(2, "0");
+}
+
+export function filterPublications(papers, page, id, memberIds, memberJoinDates = {}) {
+  if (page === "lab" && memberIds) {
+    return papers.filter(paper => {
+      const month = publicationMonth(paper.publishedAt);
+      return paper.researcherIds.some(memberId => {
+        if (!memberIds.includes(memberId)) return false;
+        const joinedAt = memberJoinDates?.[memberId];
+        if (!joinedAt || !/^(?:19\d{2}|20\d{2}|2100)-(?:0[1-9]|1[0-2])$/.test(joinedAt)) return true;
+        return Boolean(month && month > joinedAt);
+      });
+    });
+  }
   if (page === "researcher") return papers.filter(paper => paper.researcherIds.includes(id));
   if (page === "lab") return [];
   return papers;
@@ -178,14 +196,23 @@ function renderProfile(config, page, id, root, apiRoot) {
     const members = config.researchers.filter(researcher => (entry.members || []).includes(researcher.id));
     document.querySelector("#members-heading").textContent = "Researchers (" + members.length + ")";
     const sharedMembers = sharedNames(members);
+    const joinDates = entry.memberJoinDates || {};
     document.querySelector("#lab-members").replaceChildren(...members.map(member => {
       const row = element("div", null, "directory-item");
       const heading = element("h3");
       heading.append(profileLink(member, "researchers"));
-      row.append(heading, element("p", entryDetail(member, sharedMembers)));
+      row.append(heading, element("p", entryDetail(member, sharedMembers, joinDates[member.id])));
       return row;
     }));
   }
+}
+
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function formatJoinedAt(value) {
+  if (typeof value !== "string" || !/^(?:19\d{2}|20\d{2}|2100)-(?:0[1-9]|1[0-2])$/.test(value)) return "";
+  const [year, month] = value.split("-");
+  return "Joined " + SHORT_MONTHS[Number(month) - 1] + " " + year;
 }
 
 function normalizeName(value) {
@@ -202,9 +229,11 @@ function sharedNames(entries) {
   return shared;
 }
 
-function entryDetail(entry, shared) {
+function entryDetail(entry, shared, joinedAt = "") {
   const parts = [entry.institution || ""];
   if (shared.has(normalizeName(entry.name)) && entry.handle) parts.push("@" + entry.handle);
+  const formattedJoin = formatJoinedAt(joinedAt);
+  if (formattedJoin) parts.push(formattedJoin);
   return parts.filter(Boolean).join(" · ");
 }
 
@@ -246,12 +275,14 @@ async function start() {
       try {
         const config = await getJSON(apiRoot ? apiRoot + "/data/site.json" : root + "data/site.json");
         renderProfile(config, page, id, root, apiRoot);
-        const memberIds = page === "lab" ? (config.labs.find(lab => lab.id === id)?.members || []) : undefined;
+        const lab = page === "lab" ? config.labs.find(item => item.id === id) : null;
+        const memberIds = page === "lab" ? (lab?.members || []) : undefined;
+        const memberJoinDates = page === "lab" ? (lab?.memberJoinDates || {}) : undefined;
         const researchers = config.researchers.filter(researcher => researcher.did && (page !== "researcher" || researcher.id === id) && (!memberIds || memberIds.includes(researcher.id)));
         const results = await Promise.allSettled(researchers.map(researcher => readPublications(researcher, config.collection)));
         const live = results.flatMap(result => result.status === "fulfilled" ? result.value : []);
         const failures = results.filter(result => result.status === "rejected").length;
-        const papers = mergePublications([], filterPublications(live, page, id, memberIds));
+        const papers = mergePublications([], filterPublications(live, page, id, memberIds, memberJoinDates));
         renderPublications(papers, target);
         if (!researchers.length) status.textContent = "No publications added yet.";
         else if (failures) status.textContent = "Some accounts unavailable. Showing available publications.";

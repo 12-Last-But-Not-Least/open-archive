@@ -70,6 +70,8 @@ test('two researchers create a lab, join, publish and update its public page', a
     await expect(member.getByLabel('ATProto handle')).toBeFocused();
     await signIn(member, 'member.bsky.social');
     await profile(member, 'Lab Member');
+    await member.getByLabel('Join month', {exact: true}).selectOption('05');
+    await member.getByLabel('Join year', {exact: true}).fill('2026');
     await member.getByRole('button', {name: 'Join lab', exact: true}).click();
     await expect(member.locator('#status')).toHaveText('Joined ' + labName + '.');
     await expect(member.locator('#lab-invitation')).toBeHidden();
@@ -90,6 +92,7 @@ test('two researchers create a lab, join, publish and update its public page', a
     await expect(visitor.locator('html')).toHaveJSProperty('scrollWidth', visitor.viewportSize().width);
     await listedLab.click();
     await expect(visitor.locator('#lab-members')).toContainText('Lab Member');
+    await expect(visitor.locator('#lab-members')).toContainText('Joined May 2026');
     await expect(visitor.locator('#lab-members')).toContainText('Lab Owner');
     await expect(visitor.locator('#publication-list')).toContainText('Shared lab research');
     await expect(visitor.locator('#lab-about')).toHaveText('Research shared by our members.');
