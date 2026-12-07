@@ -121,6 +121,7 @@ class LabTransfer(Input):
 
 class Selection(Input):
     id: str = Field(max_length=2048)
+    papertrailPage: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{22}$")
 
 
 class PaperTrailPage(Input):
@@ -229,9 +230,7 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
     def remember_suggestions(key, papers):
         saved = database.get("suggestions:" + key) or {}
         for paper in papers:
-            identifier = paper_key(paper)
-            saved.pop(identifier, None)
-            saved[identifier] = paper
+            saved[paper_key(paper)] = paper
         # Suggestions expire; they are never the published publication list.
         database.put("suggestions:" + key, dict(list(saved.items())[-200:]), ttl=3600)
 
@@ -326,7 +325,7 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
                 session = await client.handle_callback(code=code, state=state, iss=iss)
             except Exception:
                 return RedirectResponse("/account/?error=login", status_code=303)
-            response = RedirectResponse("/account/", status_code=303)
+            response = RedirectResponse("/account/#signed-in", status_code=303)
             new_key, _ = new_browser(response, {"did": session.did, "handle": session.handle})
             await OAuthStore(database, new_key).save_session(session)
             await client.session_store.delete_session(session.did)
@@ -537,8 +536,11 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
             papers, cursor, skipped = await read_papertrail_page(session, payload.cursor)
         except Exception:
             raise HTTPException(502, "Could not read PaperTrail publications from your PDS. Try again.") from None
-        remember_suggestions(key, papers)
-        return {"papers": papers, "kind": "papertrail", "cursor": cursor, "skipped": skipped}
+        # Keep sign-in previews out of the account's regular search suggestions.
+        page = secrets.token_urlsafe(16) if papers else None
+        if page:
+            database.put(f"papertrail:{key}:{page}", {p["id"]: p for p in papers}, ttl=3600)
+        return {"papers": papers, "page": page, "cursor": cursor, "skipped": skipped}
 
     @app.post("/api/arxiv/search")
     async def search(payload: Search, request: Request):
@@ -617,9 +619,16 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
         key, _, client, session = await authenticated(request)
         if not researcher_for(session.did):
             raise HTTPException(400, "Create your researcher profile or choose your author name first.")
-        saved = database.get("suggestions:" + key) or {}
-        if any(selected.id not in saved for selected in payload.papers):
-            raise HTTPException(400, "Search again before adding these papers.")
+        sources = {}
+        selected_papers = []
+        for selected in payload.papers:
+            source = f"papertrail:{key}:{selected.papertrailPage}" if selected.papertrailPage else "suggestions:" + key
+            if source not in sources:
+                sources[source] = database.get(source) or {}
+            if selected.id not in sources[source]:
+                message = "Sign in again to review your PaperTrail papers." if selected.papertrailPage else "Search again before adding these papers."
+                raise HTTPException(400, message)
+            selected_papers.append(sources[source][selected.id])
         results = []
         async with lock_for(key):
             session = await client.session_store.get_session(session.did)
@@ -627,8 +636,7 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
                 existing = set().union(*(paper_keys(p) for p in await list_papers(client, session)))
             except Exception:
                 raise HTTPException(502, "Could not check existing papers. Nothing was added.") from None
-            for selected in payload.papers:
-                paper = saved[selected.id]
+            for selected, paper in zip(payload.papers, selected_papers):
                 if paper_keys(paper) & existing:
                     results.append({"id": selected.id, "status": "already-added"})
                     continue

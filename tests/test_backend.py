@@ -42,7 +42,7 @@ def login(client, network, handle="bhackel.bsky.social"):
     response = client.post("/auth/login", json={"handle": handle}, headers=headers(client))
     assert response.status_code == 200
     response = client.get("/auth/callback", params={"code": "test-code", "state": network["state"], "iss": "https://bsky.social"}, follow_redirects=False)
-    assert response.status_code == 303 and response.headers["location"] == "/account/"
+    assert response.status_code == 303 and response.headers["location"] == "/account/#signed-in"
     # Explicit test-only suggestion, never a production catalog.
     import hashlib
     key = hashlib.sha256(client.cookies.get(COOKIE).encode()).hexdigest()
@@ -77,6 +77,7 @@ def test_papertrail_preview_and_selected_import(setup, monkeypatch):
     result = client.post(path, json={}, headers=headers(client)).json()
     assert result["skipped"] == 1 and result["cursor"] == "next"
     n2d, = result["papers"]
+    first_page = result["page"]
     assert n2d["id"] == PAPER["id"]
     assert n2d["doi"] == "10.48550/arxiv.2606.14083"
     result = client.post(path, json={"cursor": result["cursor"]}, headers=headers(client)).json()
@@ -85,7 +86,11 @@ def test_papertrail_preview_and_selected_import(setup, monkeypatch):
     assert new["url"].endswith("#/publications/did%3Aplc%3Arqu4asr46qcalfx5b2mxqzvx/new")
     assert new["publishedAt"] == "2026-07-31T00:00:00Z" and "upload date" in new["dateNote"]
     assert len(network["records"][DID]) == 1
-    selected = {"papers": [{"id": n2d["id"]}, {"id": new["id"]}]}
+    assert new["id"] not in {p["id"] for p in client.get("/api/suggestions").json()["papers"]}
+    wrong_page = {"papers": [{"id": new["id"], "papertrailPage": first_page}]}
+    assert client.post("/api/publications", json=wrong_page, headers=headers(client)).status_code == 400
+    selected = {"papers": [{"id": n2d["id"], "papertrailPage": first_page},
+                          {"id": new["id"], "papertrailPage": result["page"]}]}
     result = client.post("/api/publications", json=selected, headers=headers(client)).json()
     assert [r["status"] for r in result["results"]] == ["already-added", "added"]
     assert network["records"][DID][-1]["value"]["abstract"] == "Paper abstract"

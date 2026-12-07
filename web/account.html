@@ -71,21 +71,19 @@
         <div id="own-papers"></div>
       </section>
       <section>
-        <h2>Add papers</h2>
+        <h2 id="add-papers-title" tabindex="-1">Add papers</h2>
         <p id="paper-profile-guidance" class="note">Save a researcher name before adding papers. <a id="set-paper-profile-name" href="#profile-name">Set your researcher name</a> or search for a paper and choose your name from its author list.</p>
         <form id="search">
           <label for="author">Author or paper</label>
           <input id="author" name="query" placeholder="Name, title, or DOI" required maxlength="1000">
           <button id="find-papers" type="submit" disabled>Find papers</button>
         </form>
-        <button id="papertrail" type="button">Import from PaperTrail</button>
         <div id="author-choices"></div>
         <form id="import">
           <div id="suggestions"></div>
           <p>Selected papers will be added publicly to your ATProto account.</p>
           <button id="add" type="submit" disabled>Add selected papers</button>
         </form>
-        <button id="papertrail-next" type="button" hidden>Next PaperTrail page</button>
       </section>
     </div>
   </main>

@@ -21,6 +21,8 @@ from tests.support import FakeOAuth, PAPER
 backend = importlib.import_module("backend.app")
 ORIGIN = "http://127.0.0.1:8001"
 network = {"requests": [], "records": {}, "revoked": []}
+network["accounts"] = {"papertrail-desktop.test": "did:plc:" + "b" * 24,
+                       "papertrail-mobile.test": "did:plc:" + "c" * 24}
 paper = {**PAPER, "title": "Shared lab research", "authors": ["Lab Member"]}
 
 
@@ -41,6 +43,13 @@ async def no_results(*args, **kwargs):
     return []
 
 
+async def papertrail_page(session, cursor):
+    if session.handle in network["accounts"]:
+        return [{**PAPER, "id": "doi:10.1234/popup", "doi": "10.1234/popup",
+                 "arxivId": "", "source": "papertrail", "title": "PaperTrail sign-in sample"}], None, 0
+    return [], None, 0
+
+
 async def institution_suggestions(query):
     if query == "UC San D":
         return ["University of California San Diego"]
@@ -55,6 +64,7 @@ if __name__ == "__main__":
     subprocess.run([sys.executable, "scripts/build.py", "--with-account"], cwd=ROOT, check=True)
     backend.search_crossref = backend.search_openalex = backend.search_datacite = no_results
     backend.search_institutions = institution_suggestions
+    backend.read_papertrail_page = papertrail_page
     with TemporaryDirectory(prefix="open-archive-mvp-") as directory:
         app = FastAPI()
 
