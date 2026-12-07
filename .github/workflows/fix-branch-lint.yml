@@ -1,0 +1,105 @@
+name: Fix branch lint
+run-name: Fix lint on ${{ inputs.target_branch }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_branch:
+        description: Existing branch in this repository to update (e.g. feat/my-change)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fix-branch-lint-${{ inputs.target_branch }}
+  cancel-in-progress: false
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TARGET_BRANCH: ${{ inputs.target_branch }}
+    steps:
+      - name: Validate branch name
+        run: git check-ref-format "refs/heads/$TARGET_BRANCH"
+
+      - name: Check out the default branch's lint tools
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Check out the target branch
+        uses: actions/checkout@v4
+        with:
+          ref: refs/heads/${{ inputs.target_branch }}
+          path: target
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned lint tools
+        run: |
+          npm ci --ignore-scripts
+          python -m pip install -r requirements-lint.txt
+
+      - name: Apply lint fixes
+        id: lint
+        working-directory: target
+        run: |
+          # Older branches may lack some source directories. Lint only tracked, regular files.
+          js=()
+          py=()
+          while IFS= read -r -d '' file; do
+            [[ -f "$file" && ! -L "$file" ]] || continue
+            case "$file" in
+              *.js) js+=("$file") ;;
+              *.py) py+=("$file") ;;
+            esac
+          done < <(git ls-files -z -- ':(top,glob)*.js' 'web/*.js' 'scripts/*.js' 'tests/*.js' \
+            'backend/*.py' 'scripts/*.py' 'tests/*.py')
+          js_status=0
+          py_status=0
+          if (( ${#js[@]} )); then
+            "$GITHUB_WORKSPACE/node_modules/.bin/eslint" --config "$GITHUB_WORKSPACE/eslint.config.js" \
+              --fix -- "${js[@]}" || js_status=$?
+          fi
+          if (( ${#py[@]} )); then
+            python -I -m ruff check --config "$GITHUB_WORKSPACE/ruff.toml" \
+              --fix --no-unsafe-fixes -- "${py[@]}" || py_status=$?
+          fi
+          if (( js_status > 1 || py_status > 1 )); then exit 2; fi
+          echo "remaining=$(( js_status || py_status ))" >> "$GITHUB_OUTPUT"
+
+      - name: Commit fixes to the target branch
+        working-directory: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add -u
+          if git diff --cached --quiet; then
+            echo 'No automatic fixes to commit.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          base=$(git rev-parse HEAD)
+          ref="refs/heads/$TARGET_BRANCH"
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Apply automatic lint fixes"
+          # Update only if the remote branch is still at the exact commit we linted.
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+            push --force-with-lease="$ref:$base" origin "HEAD:$ref"
+          echo "Pushed lint fixes in $(git rev-parse --short HEAD)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report remaining lint errors
+        if: steps.lint.outputs.remaining == '1'
+        run: |
+          echo 'Some lint errors need a manual edit. See the Apply lint fixes step.' >> "$GITHUB_STEP_SUMMARY"
+          exit 1
