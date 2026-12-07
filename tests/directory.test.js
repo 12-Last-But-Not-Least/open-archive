@@ -5,7 +5,7 @@ import vm from "node:vm";
 
 async function page(dataset, config, network) {
   const elements = new Map();
-  const element = () => ({children: [], textContent: "", append(...nodes) {this.children.push(...nodes);},
+  const element = () => ({value: "", children: [], textContent: "", append(...nodes) {this.children.push(...nodes);},
     replaceChildren(...nodes) {this.children = nodes;}, addEventListener() {}});
   const document = {body: {dataset}, createElement: element, querySelector(selector) {
     if (!elements.has(selector)) elements.set(selector, element());

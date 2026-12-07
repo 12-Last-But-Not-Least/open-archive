@@ -11,4 +11,8 @@ export default [
     files: ['*.js', 'scripts/**/*.js', 'tests/**/*.js'],
     languageOptions: {globals: globals.nodeBuiltin},
   },
+  {
+    files: ['tests/load/**/*.js'],
+    languageOptions: {globals: globals.browser},
+  },
 ];
