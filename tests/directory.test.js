@@ -67,3 +67,23 @@ test("directory shows the account handle only for researchers sharing a name", a
   const details = ui.get("#directory-list").children.map(row => row.children[1].textContent);
   assert.deepEqual(details, ["UCSD · @a.bsky.social", "@b.bsky.social", "MIT"]);
 });
+
+test("lab page displays member join date and excludes publications in or before join month", async () => {
+  const did = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa";
+  const config = {collection: "test", researchers: [
+    {id: "member", name: "Member", institution: "UCSD", did},
+  ], labs: [{id: "lab", name: "Lab", members: ["member"], memberJoinDates: {member: "2024-09"}}]};
+  const ui = await page({page: "lab", id: "lab", root: "../../"}, config, url => {
+    if (url === "https://plc.directory/" + did) return {id: did, service: [{type: "AtprotoPersonalDataServer", serviceEndpoint: "https://pds.example"}]};
+    if (url.startsWith("https://pds.example/")) {
+      return {records: [
+        {uri: "at://" + did + "/test/same-month", value: {$type: "test", title: "Same Month Paper", authors: ["Member"], publishedAt: "2024-09-15T00:00:00Z", url: "https://example.org/same", labIds: []}},
+        {uri: "at://" + did + "/test/after", value: {$type: "test", title: "After Join Paper", authors: ["Member"], publishedAt: "2024-10-01T00:00:00Z", url: "https://example.org/after", labIds: []}},
+      ]};
+    }
+    throw new Error("Unexpected request: " + url);
+  });
+  assert.equal(ui.get("#lab-members").children[0].children[1].textContent, "UCSD · Joined Sep 2024");
+  const titles = ui.get("#publication-list").children.map(article => article.children[0].children[0].textContent);
+  assert.deepEqual(titles, ["After Join Paper"]);
+});

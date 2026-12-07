@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {safeURL, normalizeRecord, mergePublications, filterPublications, readPublications, refreshPublications} from "../web/app.js";
+import {safeURL, normalizeRecord, mergePublications, filterPublications, publicationMonth, readPublications, refreshPublications} from "../web/app.js";
 
 const researcher = {id: "bryce-hackel", did: "did:plc:rqu4asr46qcalfx5b2mxqzvx"};
 const collection = "io.github.12-last-but-not-least.publication";
@@ -97,4 +97,22 @@ test("lab feed follows membership, ignores old tags, and merges coauthor duplica
   assert.equal(mergePublications([], filterPublications(papers, "lab", "lab", ["one", "two"])).length, 1);
   assert.equal(filterPublications(papers, "lab", "lab", []).length, 0);
   assert.equal(filterPublications(papers, "lab", "lab", ["two"])[0].researcherIds[0], "two");
+});
+
+test("lab feed includes only publications strictly after a member's join month and year", () => {
+  assert.equal(publicationMonth("2024-09-15T00:00:00Z"), "2024-09");
+  const papers = [
+    {doi: "10.1234/before", publishedAt: "2024-08-31T23:59:59Z", researcherIds: ["alice"], labIds: []},
+    {doi: "10.1234/same-month", publishedAt: "2024-09-20T00:00:00Z", researcherIds: ["alice"], labIds: []},
+    {doi: "10.1234/after", publishedAt: "2024-10-01T00:00:00Z", researcherIds: ["alice"], labIds: []},
+    {doi: "10.1234/coauthored", publishedAt: "2024-05-01T00:00:00Z", researcherIds: ["alice"], labIds: []},
+    {doi: "10.1234/coauthored", publishedAt: "2024-05-01T00:00:00Z", researcherIds: ["bob"], labIds: []},
+    {doi: "10.1234/legacy", publishedAt: "2020-01-01T00:00:00Z", researcherIds: ["legacy"], labIds: []},
+  ];
+  const joinDates = {alice: "2024-09", bob: "2024-01"};
+  const filtered = filterPublications(papers, "lab", "lab", ["alice", "bob", "legacy"], joinDates);
+  const merged = mergePublications([], filtered);
+  assert.deepEqual(merged.map(paper => paper.doi), ["10.1234/after", "10.1234/coauthored", "10.1234/legacy"]);
+  // Personal researcher profile still shows all of Alice's papers.
+  assert.equal(filterPublications(papers, "researcher", "alice", ["alice", "bob", "legacy"], joinDates).length, 4);
 });

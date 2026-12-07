@@ -584,15 +584,15 @@ def test_lab_invitation_membership_and_permissions(setup):
     owner_headers = headers(client)
     with TestClient(app, base_url=ORIGIN) as other:
         login(other, network, "other.bsky.social")
-        assert other.post(base + "/join", json={"token": token}, headers=headers(other)).status_code == 400
+        assert other.post(base + "/join", json={"token": token, "joinedAt": "2024-09"}, headers=headers(other)).status_code == 400
         # A profile's old labIds field cannot bypass invitation membership.
         profile = other.put("/api/profile", json={"name": "Other Author"}, headers=headers(other)).json()["researcher"]
         def members():
             return next(l for l in client.get("/data/site.json").json()["labs"] if l["id"] == lab["id"])["members"]
         assert profile["id"] not in members()
         assert other.post(base + "/invite", headers=headers(other)).status_code == 403
-        assert other.post(base + "/join", json={"token": "invalid-token-that-is-long"}, headers=headers(other)).status_code == 403
-        assert other.post(base + "/join", json={"token": token}, headers=headers(other)).status_code == 200
+        assert other.post(base + "/join", json={"token": "invalid-token-that-is-long", "joinedAt": "2024-09"}, headers=headers(other)).status_code == 403
+        assert other.post(base + "/join", json={"token": token, "joinedAt": "2024-09"}, headers=headers(other)).status_code == 200
         assert profile["id"] in members()
         change = {"did": OTHER, "action": "admin"}
         assert other.post(base + "/members", json=change, headers=headers(other)).status_code == 403
@@ -603,14 +603,14 @@ def test_lab_invitation_membership_and_permissions(setup):
         assert client.get("/api/lab-invites/" + token).status_code == 404
         assert other.post(base + "/members", json={"did": OTHER, "action": "remove"}, headers=headers(other)).status_code == 200
         assert profile["id"] not in members()
-        assert other.post(base + "/join", json={"token": rotated}, headers=headers(other)).status_code == 200
+        assert other.post(base + "/join", json={"token": rotated, "joinedAt": "2024-09"}, headers=headers(other)).status_code == 200
         assert client.post(base + "/members", json={"did": OTHER, "action": "remove"}, headers=owner_headers).status_code == 200
         assert profile["id"] not in members()
         assert other.post(base + "/invite", headers=headers(other)).status_code == 403
     assert client.post(base + "/members", json={"did": DID, "action": "remove"}, headers=owner_headers).status_code == 403
     assert "lab_invites" not in str(client.get("/data/site.json").json())
     restarted = Database(app.state.database.path.parent)
-    assert restarted.lab_members(lab["id"]) == [{"lab_id": lab["id"], "did": DID, "role": "owner"}]
+    assert restarted.lab_members(lab["id"]) == [{"lab_id": lab["id"], "did": DID, "role": "owner", "joined_at": None}]
 
 
 @pytest.mark.parametrize("value,expected", [
@@ -720,7 +720,7 @@ def test_empty_install_profile_lab_invitation_and_restart(tmp_path):
         login(member, network, "member.bsky.social")
         assert member.put("/api/profile", json={"name": "Member", "labIds": [lab["id"]]}, headers=headers(member)).status_code == 422
         member_profile = member.put("/api/profile", json={"name": "Member"}, headers=headers(member)).json()["researcher"]
-        assert member.post("/api/labs/" + lab["id"] + "/join", json={"token": token}, headers=headers(member)).status_code == 200
+        assert member.post("/api/labs/" + lab["id"] + "/join", json={"token": token, "joinedAt": "2024-09"}, headers=headers(member)).status_code == 200
         assert member.post("/api/claims", json={"researcherId": profile["id"]}, headers=headers(member)).status_code in (404, 405)
         assert sorted(owner.get("/data/site.json").json()["labs"][0]["members"]) == sorted([profile["id"], member_profile["id"]])
         assert owner.delete("/api/profile", headers=headers(owner)).status_code == 200
@@ -750,7 +750,7 @@ def test_edit_lab_details_permissions_and_persistence(setup):
         login(other, network, "other.bsky.social")
         assert other.put(path, json=changed, headers=headers(other)).status_code == 403
         profile = other.put("/api/profile", json={"name": "Other Author"}, headers=headers(other)).json()["researcher"]
-        assert other.post(path + "/join", json={"token": token}, headers=headers(other)).status_code == 200
+        assert other.post(path + "/join", json={"token": token, "joinedAt": "2024-09"}, headers=headers(other)).status_code == 200
         assert other.put(path, json=changed, headers=headers(other)).status_code == 403
 
         response = owner.put(path, json=changed, headers=headers(owner))
@@ -878,6 +878,56 @@ def test_duplicate_papers_prefer_the_copy_with_affiliations():
     assert rank_papers("Wei Zhang", [bare, rich])[0] is rich
 
 
+def test_lab_join_dates_require_month_year_and_only_owner_can_edit(setup):
+    client, app, network, _ = setup
+    login(client, network)
+    lab = client.post("/api/labs", json={"name": "Date Lab", "institution": "University"}, headers=headers(client)).json()["lab"]
+    base = "/api/labs/" + lab["id"]
+    token = client.post(base + "/invite", headers=headers(client)).json()["url"].split("invite=")[1]
+    owner_headers = headers(client)
+    with TestClient(app, base_url=ORIGIN) as other:
+        login(other, network, "other.bsky.social")
+        profile = other.put("/api/profile", json={"name": "Other Author", "institution": "UCSD"}, headers=headers(other)).json()["researcher"]
+        assert other.post(base + "/join", json={"token": token}, headers=headers(other)).status_code == 422
+        assert other.post(base + "/join", json={"token": token, "joinedAt": "2024-13"}, headers=headers(other)).status_code == 422
+        assert other.post(base + "/join", json={"token": token, "joinedAt": "2024-09"}, headers=headers(other)).status_code == 200
+
+        # Neither regular members nor admins can edit join dates; only the owner can.
+        assert other.post(base + "/members", json={"did": OTHER, "action": "joined_at", "joinedAt": "2025-01"}, headers=headers(other)).status_code == 403
+        assert client.post(base + "/members", json={"did": OTHER, "action": "admin"}, headers=owner_headers).status_code == 200
+        assert other.post(base + "/members", json={"did": OTHER, "action": "joined_at", "joinedAt": "2025-01"}, headers=headers(other)).status_code == 403
+
+        assert client.post(base + "/members", json={"did": OTHER, "action": "joined_at", "joinedAt": "2025-01"}, headers=owner_headers).status_code == 200
+        assert client.post(base + "/members", json={"did": DID, "action": "joined_at", "joinedAt": "2023-06"}, headers=owner_headers).status_code == 200
+
+        site_lab = next(l for l in client.get("/data/site.json").json()["labs"] if l["id"] == lab["id"])
+        assert site_lab["memberJoinDates"] == {profile["id"]: "2025-01", "bryce-hackel": "2023-06"}
+        my_people = {p["did"]: p["joinedAt"] for p in client.get("/api/my-labs").json()["labs"][0]["people"]}
+        assert my_people == {DID: "2023-06", OTHER: "2025-01"}
+        lab_html = client.get("/labs/" + lab["id"] + "/").text
+        assert "Joined Jan 2025" in lab_html and "Joined Jun 2023" in lab_html
+
+        # Owner can also clear a join date back to null.
+        assert client.post(base + "/members", json={"did": OTHER, "action": "joined_at", "joinedAt": ""}, headers=owner_headers).status_code == 200
+        site_lab = next(l for l in client.get("/data/site.json").json()["labs"] if l["id"] == lab["id"])
+        assert profile["id"] not in site_lab["memberJoinDates"]
+
+
+def test_existing_database_migrates_lab_members_joined_at_column(tmp_path):
+    import sqlite3
+    db_path = tmp_path / "archive.sqlite3"
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript("""
+            CREATE TABLE private_data (key TEXT PRIMARY KEY, value BLOB NOT NULL, expires REAL NOT NULL);
+            CREATE TABLE directory_entries (kind TEXT NOT NULL, id TEXT NOT NULL, owner TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind, id));
+            CREATE TABLE lab_members (lab_id TEXT NOT NULL, did TEXT NOT NULL, role TEXT NOT NULL, PRIMARY KEY(lab_id, did));
+            CREATE TABLE lab_invites (lab_id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE);
+            INSERT INTO lab_members VALUES ('ucsd-arc', 'did:plc:old', 'member');
+        """)
+    db = Database(tmp_path)
+    assert db.lab_members("ucsd-arc") == [{"lab_id": "ucsd-arc", "did": "did:plc:old", "role": "member", "joined_at": None}]
+
+
 @pytest.mark.parametrize("target_role", ["member", "admin"])
 def test_lab_ownership_transfer(setup, target_role):
     owner, app, network, _ = setup
@@ -894,7 +944,7 @@ def test_lab_ownership_transfer(setup, target_role):
         response = owner.post(base + "/transfer", json={"did": OTHER}, headers=headers(owner))
         assert response.status_code == 400
         other.put("/api/profile", json={"name": "Other Author"}, headers=headers(other))
-        assert other.post(base + "/join", json={"token": token},  headers=headers(other)).status_code == 200
+        assert other.post(base + "/join", json={"token": token, "joinedAt": "2024-09"}, headers=headers(other)).status_code == 200
         if target_role == "admin":
             assert owner.post(base + "/members", json={"did": OTHER, "action": "admin"}, headers=headers(owner)).status_code == 200
         assert other.post(base + "/transfer", json={"did": DID}, headers=headers(other)).status_code == 403

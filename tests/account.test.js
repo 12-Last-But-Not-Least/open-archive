@@ -201,10 +201,44 @@ test("invitation survives sign-in and requires an explicit join after author sel
   ui.run('session.researcher = {name: "Me"}; var joins = []; api = async (path, method, body) => { if (path.endsWith("/join")) joins.push(body); if (path === "/api/my-labs") return {labs: []}; return {lab: {id: "lab-one", name: "One Lab"}}; };');
   await ui.run('renderInvitation()');
   assert.equal(ui.run('joins.length'), 0);
-  ui.get("#lab-invitation").children[3].listeners.click();
+  const joinForm = ui.get("#lab-invitation").children[3];
+  const fields = joinForm.children[0];
+  const monthSelect = fields.children[1];
+  const yearInput = fields.children[3];
+  assert.match(monthSelect.value, /^(?:0[1-9]|1[0-2])$/);
+  assert.match(yearInput.value, /^\d{4}$/);
+  monthSelect.value = "09";
+  yearInput.value = "2024";
+  joinForm.listeners.submit({preventDefault() {}});
   await settle();
   assert.equal(ui.run('joins[0].token'), "long-invitation-token");
+  assert.equal(ui.run('joins[0].joinedAt'), "2024-09");
   assert.equal(ui.get("#lab-invitation").hidden, true);
+});
+
+test("only the lab owner sees and can submit join date edits in Your labs", async () => {
+  const ui = account();
+  ui.run('session.user = {did: "did:owner"}; var calls = []; api = async (path, method, body) => { calls.push({path, method, body}); return {labs: [{id: "lab-1", name: "Test Lab", role: "owner", people: [{did: "did:owner", role: "owner", name: "Owner", joinedAt: null}, {did: "did:mem", role: "member", name: "Member", joinedAt: "2024-09"}]}]}; };');
+  await ui.run('loadLabs()');
+  const section = ui.get("#my-labs").children[0];
+  const ownerDetails = section.children.find(child => child.className === "member-join-date");
+  assert.ok(ownerDetails, "owner should see join date editor");
+  const memberJoinForm = section.children.filter(child => child.className === "member-join-date")[1].children[1];
+  const fields = memberJoinForm.children[0];
+  assert.equal(fields.children[0].value, "09");
+  assert.equal(fields.children[2].value, "2024");
+  fields.children[0].value = "11";
+  fields.children[2].value = "2025";
+  memberJoinForm.listeners.submit({preventDefault() {}});
+  await settle();
+  const update = ui.run('calls.find(c => c.method === "POST")');
+  assert.equal(update.path, "/api/labs/lab-1/members");
+  assert.deepEqual(JSON.parse(JSON.stringify(update.body)), {did: "did:mem", action: "joined_at", joinedAt: "2025-11"});
+
+  ui.run('session.user = {did: "did:admin"}; api = async () => ({labs: [{id: "lab-1", name: "Test Lab", role: "admin", people: [{did: "did:admin", role: "admin", name: "Admin", joinedAt: "2024-09"}]}]});');
+  await ui.run('loadLabs()');
+  const adminSection = ui.get("#my-labs").children[0];
+  assert.equal(adminSection.children.some(child => child.className === "member-join-date"), false);
 });
 
 

@@ -51,6 +51,10 @@ body[data-kind="labs"] #directory-list { overflow-wrap: anywhere; }
 .invitation-steps li {padding-right: 0.5rem;}
 .invitation-steps [aria-current="step"] {color: #1e40af;}
 
+.join-date-fields {display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem;}
+.join-year {width: 5.5rem;}
+.member-join-date {margin: 0.25rem 0 0.75rem 1rem; font-size: 14px;}
+.member-join-date summary {cursor: pointer;}
 
 .institution-field { margin: 8px 0; }
 .institution-field input { max-width: 100%; box-sizing: border-box; }

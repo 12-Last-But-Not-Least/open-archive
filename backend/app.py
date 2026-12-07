@@ -28,6 +28,15 @@ from .papers import normalize_orcid, search_orcid
 
 ROOT = Path(__file__).resolve().parents[1]
 COOKIE = "open_archive_session"
+JOINED_AT_PATTERN = r"^(?:19\d{2}|20\d{2}|2100)-(?:0[1-9]|1[0-2])$"
+MONTH_NAMES = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def format_joined_at(value):
+    if not isinstance(value, str) or not re.fullmatch(JOINED_AT_PATTERN, value):
+        return ""
+    year, month = value.split("-")
+    return f"Joined {MONTH_NAMES[int(month) - 1]} {year}"
 
 
 def shared_names(entries):
@@ -39,11 +48,14 @@ def shared_names(entries):
     return shared
 
 
-def entry_detail(entry, shared):
+def entry_detail(entry, shared, joined_at=""):
     """Institution, plus the account handle when another listed entry has the same name."""
     parts = [entry.get("institution", "")]
     if normalized_name(entry.get("name")) in shared and entry.get("handle"):
         parts.append("@" + entry["handle"])
+    formatted_join = format_joined_at(joined_at)
+    if formatted_join:
+        parts.append(formatted_join)
     return " · ".join(part for part in parts if part)
 
 
@@ -95,11 +107,13 @@ class LabProfile(Input):
 
 class LabJoin(Input):
     token: str = Field(min_length=20, max_length=100)
+    joinedAt: str = Field(pattern=JOINED_AT_PATTERN)
 
 
 class LabMemberChange(Input):
     did: str = Field(min_length=1, max_length=253)
-    action: str = Field(pattern=r"^(remove|admin|member)$")
+    action: str = Field(pattern=r"^(remove|admin|member|joined_at)$")
+    joinedAt: str | None = Field(default=None, pattern=r"^(?:(?:19\d{2}|20\d{2}|2100)-(?:0[1-9]|1[0-2]))?$")
 
 class LabTransfer(Input):
     did: str = Field(min_length=1, max_length=253)
@@ -179,9 +193,16 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
         researchers = [r for r in database.directory_entries("researchers") if not r.get("autoCreated")]
         labs = database.directory_entries("labs")
         memberships = database.lab_members()
+        by_did = {r["did"]: r["id"] for r in researchers if r.get("did")}
         for lab in labs:
-            dids = {m["did"] for m in memberships if m["lab_id"] == lab["id"]}
+            lab_memberships = [m for m in memberships if m["lab_id"] == lab["id"]]
+            dids = {m["did"] for m in lab_memberships}
             lab["members"] = sorted(r["id"] for r in researchers if r.get("did") in dids)
+            lab["memberJoinDates"] = {
+                by_did[m["did"]]: m["joined_at"]
+                for m in lab_memberships
+                if m["did"] in by_did and m.get("joined_at")
+            }
             lab["managed"] = True
         return {"name": "Open Archive", "collection": COLLECTION, "researchers": researchers, "labs": labs}
 
@@ -433,7 +454,8 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
         for lab in directory["labs"]:
             if lab["id"] not in roles:
                 continue
-            members = [{"did": m["did"], "role": m["role"], "name": people.get(m["did"], {}).get("name", m["did"]),
+            members = [{"did": m["did"], "role": m["role"], "joinedAt": m.get("joined_at"),
+                        "name": people.get(m["did"], {}).get("name", m["did"]),
                         "handle": people.get(m["did"], {}).get("handle", "")}
                        for m in memberships if m["lab_id"] == lab["id"]]
             shared = shared_names(members)
@@ -467,7 +489,7 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
         if not researcher_for(session.did):
             raise HTTPException(400, "Create your researcher profile before joining the lab.")
         try:
-            database.manage_lab(identifier, session.did, "join", token=payload.token)
+            database.manage_lab(identifier, session.did, "join", token=payload.token, joined_at=payload.joinedAt)
         except ValueError as error:
             raise HTTPException(403, str(error)) from None
         return {"ok": True}
@@ -475,8 +497,11 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
     @app.post("/api/labs/{identifier}/members")
     async def change_member(identifier: str, payload: LabMemberChange, request: Request):
         _, _, _, session = await authenticated(request)
+        if payload.action != "joined_at" and payload.joinedAt is not None:
+            raise HTTPException(400, "joinedAt is only valid with the joined_at action.")
+        joined_at = (payload.joinedAt or None) if payload.action == "joined_at" else None
         try:
-            database.manage_lab(identifier, session.did, payload.action, target=payload.did)
+            database.manage_lab(identifier, session.did, payload.action, target=payload.did, joined_at=joined_at)
         except ValueError as error:
             raise HTTPException(403, str(error)) from None
         return {"ok": True}
@@ -666,10 +691,12 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
         version = hashlib.sha256((ROOT / "web/app.js").read_bytes()).hexdigest()[:16]
         return HTMLResponse(html.replace("/assets/app.js", "/assets/app.js?v=" + version), headers={"Cache-Control": "no-store"})
 
-    def directory_html(entries, kind):
+    def directory_html(entries, kind, join_dates=None):
         shared = shared_names(entries)
+        join_dates = join_dates or {}
         return "".join('<div class="directory-item"><h3><a href="/' + kind + '/' + escape(entry["id"], quote=True) +
-                       '/">' + escape(entry["name"]) + '</a></h3><p>' + escape(entry_detail(entry, shared)) + '</p></div>' for entry in entries)
+                       '/">' + escape(entry["name"]) + '</a></h3><p>' +
+                       escape(entry_detail(entry, shared, join_dates.get(entry["id"], ""))) + '</p></div>' for entry in entries)
 
     @app.get("/researchers/")
     @app.get("/labs/")
@@ -703,7 +730,9 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
         members = [r for r in directory["researchers"] if r["id"] in lab["members"]]
         return render_public("lab.html", {"ID": escape(identifier), "NAME": escape(lab["name"]),
             "SHORT_NAME": escape(lab.get("shortName", lab["name"])), "INSTITUTION": escape(lab.get("institution", "")),
-            "MEMBER_COUNT": len(members), "MEMBERS": directory_html(members, "researchers"), "PUBLICATIONS": ""})
+            "MEMBER_COUNT": len(members),
+            "MEMBERS": directory_html(members, "researchers", join_dates=lab.get("memberJoinDates")),
+            "PUBLICATIONS": ""})
 
     @app.get("/account/")
     async def account_page():
