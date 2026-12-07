@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {safeURL, normalizeRecord, mergePublications, filterPublications, readPublications} from "../web/app.js";
+import {safeURL, normalizeRecord, mergePublications, filterPublications, readPublications, refreshPublications} from "../web/app.js";
 
 const researcher = {id: "bryce-hackel", did: "did:plc:rqu4asr46qcalfx5b2mxqzvx"};
 const collection = "io.github.12-last-but-not-least.publication";
@@ -23,6 +23,17 @@ test("coauthors and versioned arXiv records merge into one publication", () => {
   assert.equal(merged.length, 1);
   assert.deepEqual(merged[0].researcherIds, ["coauthor", "bryce-hackel"]);
   assert.equal(merged[0].source, "atproto");
+});
+
+test("a fresh coauthor record takes precedence over a cached duplicate in either order", () => {
+  const fresh = normalizeRecord(record(), researcher, collection, pds);
+  const stale = {...fresh, title: "Old title", researcherIds: ["coauthor"], stale: true};
+  for (const copies of [[fresh, stale], [stale, fresh]]) {
+    const [paper] = mergePublications([], copies);
+    assert.equal(paper.title, fresh.title);
+    assert.equal(paper.stale, false);
+    assert.deepEqual(new Set(paper.researcherIds), new Set([researcher.id, "coauthor"]));
+  }
 });
 
 test("a lab without a membership list cannot expose publications by old tags", () => {
@@ -54,6 +65,23 @@ test("the reader follows pagination and resolves the current PDS from a DID", as
 
 test("a PDS outage rejects cleanly", async () => {
   await assert.rejects(readPublications(researcher, collection, async () => {throw new Error("offline");}), /offline/);
+});
+
+test("a failed later page keeps the last complete account snapshot", async () => {
+  let failing = false;
+  const get = async url => {
+    if (url.startsWith("https://plc.directory/")) return {id: researcher.did, service: [{type: "AtprotoPersonalDataServer", serviceEndpoint: pds}]};
+    if (!failing) return {records: [record()]};
+    if (url.includes("cursor=next")) throw new Error("offline");
+    return {records: [record({title: "Incomplete refresh"})], cursor: "next"};
+  };
+  const refresh = () => refreshPublications([researcher], collection, (account, nsid) => readPublications(account, nsid, get));
+  const fresh = await refresh();
+  assert.equal(fresh.failures, 0);
+  failing = true;
+  const fallback = await refresh();
+  assert.equal(fallback.failures, 1);
+  assert.deepEqual(fallback.papers, [{...fresh.papers[0], stale: true}]);
 });
 
 test("the reader rejects a mismatched DID document", async () => {
