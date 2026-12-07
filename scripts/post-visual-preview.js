@@ -11,7 +11,7 @@ export async function uploadImage(createBlob, args, wait = ms => new Promise(res
     catch (error) {
       const transient = [500, 502, 503, 504].includes(error.status);
       if (!transient || attempt === 2) {
-        // Octokit's error includes the entire base64 image request. Keep logs bounded.
+        // eslint-disable-next-line preserve-caught-error -- Octokit's error includes the entire base64 image request.
         throw new Error(`Preview image upload failed (HTTP ${error.status || 'unknown'}) after ${attempt + 1} attempt(s).`);
       }
       await wait(1000 * 2 ** attempt);

@@ -6,7 +6,6 @@ import re
 import shutil
 from datetime import datetime
 from html import escape
-from pathlib import Path
 from urllib.parse import urlparse
 
 from common import ROOT

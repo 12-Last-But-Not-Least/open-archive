@@ -16,6 +16,11 @@ Profile deletion hides the person from the directory but preserves their lab rol
 
 ## Checks
 
+To run the same lint check as CI, install the tools with `npm ci` and
+`python -m pip install -r requirements-lint.txt`, then run `npm run lint`.
+ESLint checks the JavaScript, and Ruff checks the Python. Both run on pull requests
+and pushes to `main` before the build and tests.
+
 Backend and Pages deployments both use `.github/actions/check-app` to install the same runtimes/dependencies, build the website, then run Python and JavaScript checks. Pages supplies its backend URL to that action; browser/MVP and container checks remain in their own workflow steps.
 
 Shared Python OAuth/PDS/search doubles live in `tests/support.py`, imported by both backend tests and the loopback MVP server. Test modules are not dependencies of the MVP server, and none of these helpers are part of the production container.

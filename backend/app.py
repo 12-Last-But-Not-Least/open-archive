@@ -20,7 +20,6 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .institutions import search_institutions
 from .oauth import client_metadata, make_client
-from .network import get_json
 from .papers import COLLECTION, ArxivSearch, list_papers, make_record, paper_key, paper_keys, record_key, xrpc
 from .storage import Database, OAuthStore, normalized_name
 from .papers import normalize_doi, lookup_doi, search_crossref, rank_papers, search_openalex, search_datacite

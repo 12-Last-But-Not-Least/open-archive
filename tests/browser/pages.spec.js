@@ -42,6 +42,7 @@ for (const kind of ['researchers', 'labs']) {
 }
 
 for (const [name, url] of [['publications', '/publications/'], ['researcher', '/researchers/bryce-hackel/'], ['lab', '/labs/ucsd-arc/']]) {
+  // eslint-disable-next-line no-unused-vars -- Requesting the mock fixture installs the network routes for this test.
   test(name, async ({page, mock}, info) => {
     await page.goto(url);
     await expect(page.locator('#publication-list')).toContainText(paper.title);
