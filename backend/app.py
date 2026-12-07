@@ -101,6 +101,9 @@ class LabMemberChange(Input):
     did: str = Field(min_length=1, max_length=253)
     action: str = Field(pattern=r"^(remove|admin|member)$")
 
+class LabTransfer(Input):
+    did: str = Field(min_length=1, max_length=253)
+
 
 class Selection(Input):
     id: str = Field(max_length=500)
@@ -476,6 +479,19 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
             database.manage_lab(identifier, session.did, payload.action, target=payload.did)
         except ValueError as error:
             raise HTTPException(403, str(error)) from None
+        return {"ok": True}
+
+    @app.post("/api/labs/{identifier}/transfer")
+    async def transfer_lab(identifier: str, payload: LabTransfer, request: Request):
+        _, _, _, session = await authenticated(request)
+        try:
+            database.transfer_lab(identifier, session.did, payload.did)
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from None
+        except PermissionError as error:
+            raise HTTPException(403, str(error)) from None
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from None
         return {"ok": True}
 
     @app.get("/api/suggestions")

@@ -876,3 +876,90 @@ def test_duplicate_papers_prefer_the_copy_with_affiliations():
     bare = {"title": "T", "authors": ["Wei Zhang"], "doi": "10.1/x", "url": "https://doi.org/10.1/x"}
     rich = {**bare, "authorDetails": [{"name": "Wei Zhang", "affiliation": "MIT"}]}
     assert rank_papers("Wei Zhang", [bare, rich])[0] is rich
+
+
+@pytest.mark.parametrize("target_role", ["member", "admin"])
+def test_lab_ownership_transfer(setup, target_role):
+    owner, app, network, _ = setup
+    login(owner, network)
+
+    lab_id = "ucsd-arc"
+    base = "/api/labs/" + lab_id
+    database = app.state.database
+
+    token = owner.post(base + "/invite", headers=headers(owner)).json()["url"].split("invite=")[1]
+
+    with TestClient(app, base_url=ORIGIN) as other:
+        login(other, network, "other.bsky.social")
+        response = owner.post(base + "/transfer", json={"did": OTHER}, headers=headers(owner))
+        assert response.status_code == 400
+        other.put("/api/profile", json={"name": "Other Author"}, headers=headers(other))
+        assert other.post(base + "/join", json={"token": token},  headers=headers(other)).status_code == 200
+        if target_role == "admin":
+            assert owner.post(base + "/members", json={"did": OTHER, "action": "admin"}, headers=headers(owner)).status_code == 200
+        assert other.post(base + "/transfer", json={"did": DID}, headers=headers(other)).status_code == 403
+        assert owner.post(base + "/transfer", json={"did": DID}, headers=headers(owner)).status_code == 400
+        assert owner.post(base + "/transfer", json={"did": OTHER}, headers=headers(owner)).status_code == 200
+
+        roles = {member["did"]: member["role"] for member in database.lab_members(lab_id)}
+        assert roles == {DID: "admin", OTHER: "owner"}
+        assert owner.post(base + "/transfer", json={"did": OTHER}, headers=headers(owner)).status_code == 403
+        assert other.post(base + "/members", json={"did": DID, "action": "member"}, headers=headers(other)).status_code == 200
+        assert other.post(base + "/members", json={"did": DID, "action": "admin"}, headers=headers(other)).status_code == 200
+
+    restarted = Database(database.path.parent)
+    saved_roles = {member["did"]: member["role"] for member in restarted.lab_members(lab_id)}
+    assert saved_roles == {DID: "admin", OTHER: "owner"}
+
+    with restarted.connect() as db:
+        saved_owner = db.execute("SELECT owner FROM directory_entries WHERE kind='labs' AND id=?", (lab_id,)).fetchone()["owner"]
+    assert saved_owner == OTHER
+
+def test_lab_ownership_transfer_rolls_back_on_failure(setup):
+    _, app, _, _ = setup
+    database = app.state.database
+    lab_id = "ucsd-arc"
+    token = "rollback-test-invitation-token"
+    database.manage_lab(lab_id, DID, "invite", token=token)
+    database.manage_lab(lab_id, OTHER, "join", token=token)
+    with database.connect() as db: db.execute("CREATE TRIGGER fail_owner_update BEFORE UPDATE OF owner ON directory_entries WHEN OLD.kind = 'labs' BEGIN SELECT RAISE(ABORT, 'Simulated transfer failure'); END")
+    import sqlite3
+    with pytest.raises(sqlite3.IntegrityError, match="Simulated transfer failure"):
+        database.transfer_lab(lab_id, DID, OTHER)
+    roles = {member["did"]: member["role"] for member in database.lab_members(lab_id)}
+    assert roles == {DID: "owner", OTHER: "member"}
+    with database.connect() as db:
+        owner = db.execute("SELECT owner FROM directory_entries WHERE kind='labs' AND id=?", (lab_id,)).fetchone()["owner"]
+    assert owner == DID
+
+def test_lab_ownership_transfer_concurrent_requests(setup):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    _, app, _, _ = setup
+    database = app.state.database
+    lab_id = "ucsd-arc"
+    third = "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb"
+    token = "concurrent-transfer-invitation-token"
+    database.manage_lab(lab_id, DID, "invite", token=token)
+    database.manage_lab(lab_id, OTHER, "join", token=token)
+    database.manage_lab(lab_id, third, "join", token=token)
+    barrier = Barrier(2)
+
+    def transfer(target):
+        barrier.wait(timeout=5)
+        try:
+            database.transfer_lab(lab_id, DID, target)
+            return target, True
+        except PermissionError:
+            return target, False
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(transfer, [OTHER, third]))
+    winners = [target for target, succeeded in results if succeeded]
+    assert len(winners) == 1
+    winner = winners[0]
+    loser = third if winner == OTHER else OTHER
+    roles = {member["did"]: member["role"] for member in database.lab_members(lab_id)}
+    assert roles == {DID: "admin", winner: "owner", loser: "member"}
+    with database.connect() as db:
+        owner = db.execute("SELECT owner FROM directory_entries WHERE kind='labs' AND id=?", (lab_id,)).fetchone()["owner"]
+    assert owner == winner
