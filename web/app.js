@@ -40,8 +40,10 @@ export function mergePublications(imported, live) {
     const key = publicationKey(paper);
     if (!key) continue;
     const existing = papers.get(key);
+    const [other, preferred] = existing && !existing.stale && paper.stale ? [paper, existing] : [existing, paper];
     papers.set(key, {
-      ...existing, ...paper,
+      ...other, ...preferred,
+      stale: Boolean(preferred.stale),
       researcherIds: [...new Set([...(existing?.researcherIds || []), ...paper.researcherIds])],
       labIds: [...new Set([...(existing?.labIds || []), ...paper.labIds])],
     });
@@ -113,6 +115,45 @@ export async function readPublications(researcher, collection, get = getJSON) {
   return papers;
 }
 
+// Keep the latest complete result for each account across public pages and reloads.
+const memoryCache = new Map();
+
+export async function refreshPublications(researchers, collection, read = readPublications) {
+  const results = await Promise.all(researchers.map(async researcher => {
+    const key = `open-archive:publications:v1:${collection}:${researcher.did}`;
+    let papers;
+    try {
+      papers = await read(researcher, collection);
+    } catch {
+      papers = memoryCache.get(key);
+      if (!papers) {
+        try {
+          papers = JSON.parse(globalThis.localStorage.getItem(key));
+        } catch {
+          // Storage can be blocked or contain invalid JSON.
+        }
+      }
+      const cached = Array.isArray(papers) ? papers : [];
+      return {
+        failed: true,
+        papers: cached.map(paper => ({...paper, researcherIds: [researcher.id], stale: true})),
+      };
+    }
+    try {
+      globalThis.localStorage.setItem(key, JSON.stringify(papers));
+      memoryCache.delete(key);
+    } catch {
+      // Still support Refresh when browser storage is blocked or full.
+      memoryCache.set(key, papers);
+    }
+    return {failed: false, papers: papers.map(paper => ({...paper, stale: false}))};
+  }));
+  return {
+    papers: results.flatMap(result => result.papers),
+    failures: results.filter(result => result.failed).length,
+  };
+}
+
 function element(tag, text, className) {
   const node = document.createElement(tag);
   if (text) node.textContent = text;
@@ -126,10 +167,10 @@ function link(text, url) {
   return node;
 }
 
-function renderPublications(papers, target) {
+function renderPublications(papers, target, failures) {
   target.replaceChildren();
   if (!papers.length) {
-    target.append(element("p", "No publications added yet.", "empty"));
+    if (!failures) target.append(element("p", "No publications added yet.", "empty"));
     return;
   }
   for (const paper of papers) {
@@ -139,7 +180,7 @@ function renderPublications(papers, target) {
     article.append(heading, element("p", paper.authors.join(", "), "authors"));
     const date = new Date(paper.publishedAt).toLocaleDateString("en-US", {year: "numeric", month: "short", day: "numeric", timeZone: "UTC"});
     const citation = paper.arxivId ? "arXiv:" + paper.arxivId : paper.venue || (paper.doi ? "doi:" + paper.doi : "");
-    const meta = element("p", date + (citation ? " · " + citation : ""), "meta");
+    const meta = element("p", date + (citation ? " · " + citation : "") + (paper.stale ? " · Stale (server unavailable)" : ""), "meta");
     article.append(meta);
     const links = element("p", null, "links");
     links.append(link("Paper", paper.url));
@@ -279,14 +320,14 @@ async function start() {
         const memberIds = page === "lab" ? (lab?.members || []) : undefined;
         const memberJoinDates = page === "lab" ? (lab?.memberJoinDates || {}) : undefined;
         const researchers = config.researchers.filter(researcher => researcher.did && (page !== "researcher" || researcher.id === id) && (!memberIds || memberIds.includes(researcher.id)));
-        const results = await Promise.allSettled(researchers.map(researcher => readPublications(researcher, config.collection)));
-        const live = results.flatMap(result => result.status === "fulfilled" ? result.value : []);
-        const failures = results.filter(result => result.status === "rejected").length;
-        const papers = mergePublications([], filterPublications(live, page, id, memberIds, memberJoinDates));
-        renderPublications(papers, target);
+        const {papers: accountPapers, failures} = await refreshPublications(researchers, config.collection);
+        const papers = mergePublications([], filterPublications(accountPapers, page, id, memberIds, memberJoinDates));
+        renderPublications(papers, target, failures);
         if (!researchers.length) status.textContent = "No publications added yet.";
-        else if (failures) status.textContent = "Some accounts unavailable. Showing available publications.";
-        else if (!live.length) status.textContent = "No ATProto publications added yet.";
+        else if (failures) {
+          const unavailable = failures === researchers.length ? "Publication servers unavailable." : "Some accounts unavailable.";
+          status.textContent = unavailable + (papers.some(paper => paper.stale) ? " Showing saved publications where available." : " Try Refresh again.");
+        } else if (!papers.length) status.textContent = "No ATProto publications added yet.";
         else status.textContent = "";
       } catch {
         target.replaceChildren();

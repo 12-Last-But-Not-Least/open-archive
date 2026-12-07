@@ -150,6 +150,24 @@ class Database:
                        (json.dumps(lab), lab_id))
             return lab
 
+    def transfer_lab(self, lab_id, actor, target):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            lab = db.execute("SELECT owner FROM directory_entries WHERE kind='labs' AND id=?", (lab_id,)).fetchone()
+            if not lab:
+                raise LookupError("Lab not found.")
+            role = db.execute("SELECT role FROM lab_members WHERE lab_id=? AND did=?", (lab_id, actor)).fetchone()
+            if lab["owner"] != actor or not role or role["role"] != "owner":
+                raise PermissionError("Only the lab owner can transfer ownership.")
+            if actor == target:
+                raise ValueError("Choose another member.")
+            member = db.execute("SELECT role FROM lab_members WHERE lab_id=? AND did=?", (lab_id, target)).fetchone()
+            if not member or member["role"] not in ("admin", "member"):
+                raise ValueError("Choose an existing lab member.")
+            db.execute("UPDATE lab_members SET role='admin' WHERE lab_id=? AND did=?", (lab_id, actor))
+            db.execute("UPDATE lab_members SET role='owner' WHERE lab_id=? AND did=?", (lab_id, target))
+            db.execute("UPDATE directory_entries SET owner=? WHERE kind='labs' AND id=?", (target, lab_id))
+
     def manage_lab(self, lab_id, actor, action, target=None, token=None, joined_at=None):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")

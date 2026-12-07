@@ -53,6 +53,51 @@ def login(client, network, handle="bhackel.bsky.social"):
     client.app.state.database.put("suggestions:" + key, {PAPER["id"]: copy.deepcopy(PAPER)})
 
 
+def test_institution_search_uses_manual_fallback_when_unavailable(setup, monkeypatch):
+    client, _, network, _ = setup
+    calls = []
+
+    async def suggestions(query):
+        calls.append(query)
+        if query == "Outage":
+            raise httpx.ConnectError("Service unavailable")
+        return ["University of California San Diego"]
+
+    monkeypatch.setattr("backend.app.search_institutions", suggestions)
+    path = "/api/institutions/search"
+    assert client.post(path, json={"query": "UC San D"}, headers=headers(client)).status_code == 401
+    login(client, network)
+    result = client.post(path, json={"query": " UC  San D "}, headers=headers(client))
+    assert result.json() == {"institutions": ["University of California San Diego"]}
+    assert client.post(path, json={"query": "abc@example.test"}, headers=headers(client)).json() == {"institutions": []}
+    assert client.post(path, json={"query": "x" * 81}, headers=headers(client)).status_code == 422
+    response = client.post(path, json={"query": "Outage"}, headers=headers(client))
+    assert response.status_code == 503
+    assert "type the name yourself" in response.json()["detail"]
+    assert calls == ["UC San D", "Outage"]
+
+
+def test_institution_lookup_returns_deduped_ror_display_names(monkeypatch):
+    from backend import institutions
+
+    def handle(request):
+        assert request.url.host == "api.ror.org"
+        assert request.url.path == "/v2/organizations"
+        assert request.url.params["query"] == '"UC" AND San\\+D*'
+        assert "cookie" not in request.headers
+        return httpx.Response(200, json={"items": [
+            {"names": [{"types": ["alias"], "value": "UCSD"},
+                       {"types": ["ror_display"], "value": "University of California San Diego"}]},
+            {"names": [{"types": ["ror_display"], "value": "University of California San Diego"}]},
+            {"names": [{"types": ["ror_display"], "value": None}]},
+        ]})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(institutions.httpx, "AsyncClient",
+                        lambda **kwargs: real_client(transport=httpx.MockTransport(handle), **kwargs))
+    assert asyncio.run(institutions.search_institutions("UC San+D")) == ["University of California San Diego"]
+
+
 def test_real_login_adapter_has_minimal_publication_permissions(tmp_path):
     from backend.oauth import make_client
     client = make_client(Database(tmp_path), "browser", ORIGIN)
@@ -881,3 +926,90 @@ def test_existing_database_migrates_lab_members_joined_at_column(tmp_path):
         """)
     db = Database(tmp_path)
     assert db.lab_members("ucsd-arc") == [{"lab_id": "ucsd-arc", "did": "did:plc:old", "role": "member", "joined_at": None}]
+
+
+@pytest.mark.parametrize("target_role", ["member", "admin"])
+def test_lab_ownership_transfer(setup, target_role):
+    owner, app, network, _ = setup
+    login(owner, network)
+
+    lab_id = "ucsd-arc"
+    base = "/api/labs/" + lab_id
+    database = app.state.database
+
+    token = owner.post(base + "/invite", headers=headers(owner)).json()["url"].split("invite=")[1]
+
+    with TestClient(app, base_url=ORIGIN) as other:
+        login(other, network, "other.bsky.social")
+        response = owner.post(base + "/transfer", json={"did": OTHER}, headers=headers(owner))
+        assert response.status_code == 400
+        other.put("/api/profile", json={"name": "Other Author"}, headers=headers(other))
+        assert other.post(base + "/join", json={"token": token, "joinedAt": "2024-09"}, headers=headers(other)).status_code == 200
+        if target_role == "admin":
+            assert owner.post(base + "/members", json={"did": OTHER, "action": "admin"}, headers=headers(owner)).status_code == 200
+        assert other.post(base + "/transfer", json={"did": DID}, headers=headers(other)).status_code == 403
+        assert owner.post(base + "/transfer", json={"did": DID}, headers=headers(owner)).status_code == 400
+        assert owner.post(base + "/transfer", json={"did": OTHER}, headers=headers(owner)).status_code == 200
+
+        roles = {member["did"]: member["role"] for member in database.lab_members(lab_id)}
+        assert roles == {DID: "admin", OTHER: "owner"}
+        assert owner.post(base + "/transfer", json={"did": OTHER}, headers=headers(owner)).status_code == 403
+        assert other.post(base + "/members", json={"did": DID, "action": "member"}, headers=headers(other)).status_code == 200
+        assert other.post(base + "/members", json={"did": DID, "action": "admin"}, headers=headers(other)).status_code == 200
+
+    restarted = Database(database.path.parent)
+    saved_roles = {member["did"]: member["role"] for member in restarted.lab_members(lab_id)}
+    assert saved_roles == {DID: "admin", OTHER: "owner"}
+
+    with restarted.connect() as db:
+        saved_owner = db.execute("SELECT owner FROM directory_entries WHERE kind='labs' AND id=?", (lab_id,)).fetchone()["owner"]
+    assert saved_owner == OTHER
+
+def test_lab_ownership_transfer_rolls_back_on_failure(setup):
+    _, app, _, _ = setup
+    database = app.state.database
+    lab_id = "ucsd-arc"
+    token = "rollback-test-invitation-token"
+    database.manage_lab(lab_id, DID, "invite", token=token)
+    database.manage_lab(lab_id, OTHER, "join", token=token)
+    with database.connect() as db: db.execute("CREATE TRIGGER fail_owner_update BEFORE UPDATE OF owner ON directory_entries WHEN OLD.kind = 'labs' BEGIN SELECT RAISE(ABORT, 'Simulated transfer failure'); END")
+    import sqlite3
+    with pytest.raises(sqlite3.IntegrityError, match="Simulated transfer failure"):
+        database.transfer_lab(lab_id, DID, OTHER)
+    roles = {member["did"]: member["role"] for member in database.lab_members(lab_id)}
+    assert roles == {DID: "owner", OTHER: "member"}
+    with database.connect() as db:
+        owner = db.execute("SELECT owner FROM directory_entries WHERE kind='labs' AND id=?", (lab_id,)).fetchone()["owner"]
+    assert owner == DID
+
+def test_lab_ownership_transfer_concurrent_requests(setup):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    _, app, _, _ = setup
+    database = app.state.database
+    lab_id = "ucsd-arc"
+    third = "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb"
+    token = "concurrent-transfer-invitation-token"
+    database.manage_lab(lab_id, DID, "invite", token=token)
+    database.manage_lab(lab_id, OTHER, "join", token=token)
+    database.manage_lab(lab_id, third, "join", token=token)
+    barrier = Barrier(2)
+
+    def transfer(target):
+        barrier.wait(timeout=5)
+        try:
+            database.transfer_lab(lab_id, DID, target)
+            return target, True
+        except PermissionError:
+            return target, False
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(transfer, [OTHER, third]))
+    winners = [target for target, succeeded in results if succeeded]
+    assert len(winners) == 1
+    winner = winners[0]
+    loser = third if winner == OTHER else OTHER
+    roles = {member["did"]: member["role"] for member in database.lab_members(lab_id)}
+    assert roles == {DID: "admin", winner: "owner", loser: "member"}
+    with database.connect() as db:
+        owner = db.execute("SELECT owner FROM directory_entries WHERE kind='labs' AND id=?", (lab_id,)).fetchone()["owner"]
+    assert owner == winner
