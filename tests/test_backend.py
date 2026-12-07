@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import COOKIE, create_app, normalized_name
-from backend.oauth import ArchiveOAuthClient, refresh_did
+from backend.oauth import refresh_did
 from backend.papers import COLLECTION, parse_arxiv, normalize_doi, normalize_orcid, parse_crossref
 from backend.storage import Database
 from tests.support import DID, OTHER, ORIGIN, PAPER, FakeOAuth, FakeSearch
@@ -19,10 +19,6 @@ CONFIG = {"collection": COLLECTION, "researchers": [
 
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
-    async def public_profile(url, **kwargs):
-        did = kwargs["params"]["repo"]
-        return {"uri": f"at://{did}/app.bsky.actor.profile/self", "value": {}}
-    monkeypatch.setattr("backend.app.get_json", public_profile)
     async def empty_openalex(query, field):
         return []
     async def empty_datacite(query):

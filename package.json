@@ -2,6 +2,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "lint": "eslint *.js web scripts tests && python -m ruff check backend scripts tests",
     "test": "node --test tests/*.test.js",
     "test:mvp": "playwright test --config playwright.mvp.config.js",
     "test:browser": "playwright test",
@@ -9,7 +10,10 @@
     "report:browser": "playwright show-report"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
     "@playwright/test": "^1.65.1",
+    "eslint": "10.16.0",
+    "globals": "17.15.0",
     "pixelmatch": "^8.0.0",
     "pngjs": "^7.0.0"
   }

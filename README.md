@@ -16,6 +16,19 @@ Profile deletion hides the person from the directory but preserves their lab rol
 
 ## Checks
 
+To run the same lint check as CI, install the tools with `npm ci` and
+`python -m pip install -r requirements-lint.txt`, then run `npm run lint`.
+ESLint checks the JavaScript, and Ruff checks the Python. Both run on pull requests
+and pushes to `main` before the build and tests.
+
+To apply automatic fixes to an open PR, go to **Actions → Fix branch lint → Run workflow**.
+Leave **Use workflow from** on `main` and enter the PR's source branch under **target_branch**.
+The action uses the default branch's lint rules and pushes one commit to the selected
+branch if it finds fixes. Any remaining errors appear in the run log. If the branch
+changes during the run, rerun against its latest commit. The target must belong to this
+repository and allow pushes from GitHub Actions. GitHub normally skips push-triggered
+checks for commits made with the built-in workflow token.
+
 Backend and Pages deployments both use `.github/actions/check-app` to install the same runtimes/dependencies, build the website, then run Python and JavaScript checks. Pages supplies its backend URL to that action; browser/MVP and container checks remain in their own workflow steps.
 
 Shared Python OAuth/PDS/search doubles live in `tests/support.py`, imported by both backend tests and the loopback MVP server. Test modules are not dependencies of the MVP server, and none of these helpers are part of the production container.
