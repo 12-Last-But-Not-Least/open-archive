@@ -41,6 +41,25 @@ function search(ui) {
   assert.equal(prevented, true, "search must prevent page navigation");
 }
 
+test("PaperTrail shows existing papers and leaves new publications unselected", async () => {
+  const ui = account();
+  ui.run('publications = [{arxivId: "2606.14083"}];');
+  ui.run('api = async (path, method, body) => { if (path !== "/api/papers/papertrail" || method !== "POST") throw Error(path); return {kind: "papertrail", papers: body.cursor ? [] : [{id: "n2d", title: "N2D", arxivId: "2606.14083"}, {id: "new", title: "New"}], cursor: body.cursor ? null : "next"}; };');
+  const button = ui.get("#papertrail");
+  button.listeners.click({currentTarget: button});
+  await settle();
+  const [existing, fresh] = ui.get("#suggestions").children;
+  assert.equal(existing.children[0].children[0].disabled, true);
+  assert.equal(existing.children.at(-1).textContent, "Already added");
+  assert.equal(fresh.children[0].children[0].checked, false);
+  const next = ui.get("#papertrail-next");
+  assert.equal(next.hidden, false);
+  next.listeners.click({currentTarget: next});
+  await settle();
+  assert.equal(next.hidden, true);
+  assert.match(ui.get("#suggestions").children[0].textContent, /No importable/);
+});
+
 test("a new author search replaces old results and does not select papers", async () => {
   const ui = account();
   ui.run('suggestions = [{id: "old", title: "Old paper"}]; api = async () => ({papers: [{id: "new", title: "New paper"}]});');

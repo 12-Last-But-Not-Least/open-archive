@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .institutions import search_institutions
+from .papertrail import read_page as read_papertrail_page
 from .oauth import client_metadata, make_client
 from .papers import COLLECTION, ArxivSearch, list_papers, make_record, paper_key, paper_keys, record_key, xrpc
 from .storage import Database, OAuthStore, normalized_name
@@ -119,7 +120,11 @@ class LabTransfer(Input):
 
 
 class Selection(Input):
-    id: str = Field(max_length=500)
+    id: str = Field(max_length=2048)
+
+
+class PaperTrailPage(Input):
+    cursor: str | None = Field(default=None, max_length=2048)
 
 
 class Import(Input):
@@ -224,7 +229,9 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
     def remember_suggestions(key, papers):
         saved = database.get("suggestions:" + key) or {}
         for paper in papers:
-            saved[paper_key(paper)] = paper
+            identifier = paper_key(paper)
+            saved.pop(identifier, None)
+            saved[identifier] = paper
         # Suggestions expire; they are never the published publication list.
         database.put("suggestions:" + key, dict(list(saved.items())[-200:]), ttl=3600)
 
@@ -522,6 +529,16 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
     async def suggestions(request: Request):
         key, _, _, _ = await authenticated(request)
         return {"papers": list((database.get("suggestions:" + key) or {}).values())}
+
+    @app.post("/api/papers/papertrail")
+    async def papertrail(payload: PaperTrailPage, request: Request):
+        key, _, _, session = await authenticated(request)
+        try:
+            papers, cursor, skipped = await read_papertrail_page(session, payload.cursor)
+        except Exception:
+            raise HTTPException(502, "Could not read PaperTrail publications from your PDS. Try again.") from None
+        remember_suggestions(key, papers)
+        return {"papers": papers, "kind": "papertrail", "cursor": cursor, "skipped": skipped}
 
     @app.post("/api/arxiv/search")
     async def search(payload: Search, request: Request):

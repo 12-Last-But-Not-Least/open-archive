@@ -49,6 +49,51 @@ def login(client, network, handle="bhackel.bsky.social"):
     client.app.state.database.put("suggestions:" + key, {PAPER["id"]: copy.deepcopy(PAPER)})
 
 
+def test_papertrail_preview_and_selected_import(setup, monkeypatch):
+    client, _, network, _ = setup
+    collection = "app.papertrail.paper"
+    path = "/api/papers/papertrail"
+    pdf = {"$type": "blob", "mimeType": "application/pdf"}
+    record = {"$type": collection, "title": "N2D", "authors": ["Bryce Hackel"], "pdf": pdf,
+              "doi": "10.48550/arXiv.2606.14083", "publicationDate": "2026-06-12"}
+    uri = f"at://{DID}/{collection}/"
+    first = {"uri": uri + "n2d", "value": record}
+    second = {"uri": uri + "new", "value": {"$type": collection, "title": "Second paper", "authors": ["A. Author"],
+              "abstract": "Paper abstract", "createdAt": "2026-08-01T01:00:00+02:00", "pdf": pdf}}
+    pages = [{"records": [first, {**first, "uri": first["uri"].replace(DID, OTHER)}], "cursor": "next"},
+             {"records": [second]}]
+
+    async def read(url, *, params):
+        assert url == "https://example.test/xrpc/com.atproto.repo.listRecords"
+        assert params == {"repo": DID, "collection": collection, "limit": 20,
+                          **({"cursor": "next"} if len(pages) == 1 else {})}
+        return pages.pop(0)
+
+    monkeypatch.setattr("backend.papertrail.get_json", read)
+    assert client.post(path, json={}, headers=headers(client)).status_code == 401
+    login(client, network)
+    network["records"][DID] = [{"uri": f"at://{DID}/{COLLECTION}/n2d", "value": {"$type": COLLECTION, **PAPER}}]
+    assert client.post(path, json={"did": OTHER}, headers=headers(client)).status_code == 422
+    result = client.post(path, json={}, headers=headers(client)).json()
+    assert result["skipped"] == 1 and result["cursor"] == "next"
+    n2d, = result["papers"]
+    assert n2d["id"] == PAPER["id"]
+    assert n2d["doi"] == "10.48550/arxiv.2606.14083"
+    result = client.post(path, json={"cursor": result["cursor"]}, headers=headers(client)).json()
+    new, = result["papers"]
+    assert result["cursor"] is None and not pages
+    assert new["url"].endswith("#/publications/did%3Aplc%3Arqu4asr46qcalfx5b2mxqzvx/new")
+    assert new["publishedAt"] == "2026-07-31T00:00:00Z" and "upload date" in new["dateNote"]
+    assert len(network["records"][DID]) == 1
+    selected = {"papers": [{"id": n2d["id"]}, {"id": new["id"]}]}
+    result = client.post("/api/publications", json=selected, headers=headers(client)).json()
+    assert [r["status"] for r in result["results"]] == ["already-added", "added"]
+    assert network["records"][DID][-1]["value"]["abstract"] == "Paper abstract"
+    result = client.post("/api/publications", json=selected, headers=headers(client)).json()
+    assert [r["status"] for r in result["results"]] == ["already-added", "already-added"]
+    assert len(network["records"][DID]) == 2
+
+
 def test_institution_search_uses_manual_fallback_when_unavailable(setup, monkeypatch):
     client, _, network, _ = setup
     calls = []

@@ -1,5 +1,7 @@
 let session, suggestions = [], publications = [], pdsLoaded = false;
 let searchVersion = 0;
+let papertrailCursor = null;
+const papertrailPages = new Set();
 let removingAll = false;
 let selectionName = "";
 let searchKind = "";  // "orcid" when results came from the researcher's ORCID iD
@@ -296,7 +298,9 @@ function renderSuggestions() {
   target.replaceChildren();
   const existing = new Set(publications.flatMap(keys));
   const added = paper => keys(paper).some(key => existing.has(key));
-  if (!suggestions.length) target.append(node("p", "No suggestions yet. Search by name, title, or DOI."));
+  if (!suggestions.length) target.append(node("p", searchKind === "papertrail"
+    ? "No importable PaperTrail publications on this page."
+    : "No suggestions yet. Search by name, title, or DOI."));
   for (const paper of suggestions) {
     const row = node("div");
     row.className = "publication";
@@ -319,7 +323,11 @@ function renderSuggestions() {
     if (affiliated.length) row.append(node("p", "Affiliations: " + affiliated.map(detail => detail.name + " — " + detail.affiliation).join("; ")));
     const year = new Date(paper.publishedAt).getUTCFullYear();
     if (Number.isFinite(year)) row.append(node("p", "Published " + year));
+    if (paper.dateNote) row.append(node("p", paper.dateNote));
     row.append(paperLink({...paper, title: "View paper"}));
+    if (paper.papertrailUrl && paper.papertrailUrl !== paper.url) {
+      row.append(document.createTextNode(" · "), paperLink({url: paper.papertrailUrl, title: "View on PaperTrail"}));
+    }
     if (added(paper)) row.append(node("p", "Already added"));
     target.append(row);
   }
@@ -339,6 +347,7 @@ $("#set-paper-profile-name").addEventListener("click", event => {
 });
 $("#suggestions").addEventListener("change", updateAddButton);
 $("#author").addEventListener("input", () => {
+  $("#papertrail-next").hidden = true;
   searchVersion++;
   searchKind = "";
   suggestions = [];
@@ -479,32 +488,56 @@ $("#logout").addEventListener("click", event => run(event.target, async () => {
 $("#refresh").addEventListener("click", event => run(event.target, refreshPublications));
 $("#search").addEventListener("submit", event => {
   event.preventDefault();
+  findPapers(event.submitter);
+});
+$("#papertrail").addEventListener("click", event => {
+  papertrailPages.clear();
+  findPapers(event.currentTarget, true);
+});
+$("#papertrail-next").addEventListener("click", event => {
+  findPapers(event.currentTarget, true, papertrailCursor);
+});
+
+function findPapers(button, fromPaperTrail = false, cursor = null) {
   const version = ++searchVersion;
+  $("#papertrail-next").hidden = true;
   const author = $("#author").value.trim();
   selectionName = session.researcher?.name || "";
   suggestions = [];
   $("#author-choices").replaceChildren();
   $("#suggestions").replaceChildren();
   updateAddButton();
-  run(event.submitter, async () => {
-    status("Searching…");
+  run(button, async () => {
+    status(fromPaperTrail ? "Reading publications from your PaperTrail account…" : "Searching…");
     let data;
     try {
-      data = await api("/api/papers/search", "POST", {query: author});
+      data = fromPaperTrail ? await api("/api/papers/papertrail", "POST", {cursor})
+        : await api("/api/papers/search", "POST", {query: author});
     } catch (error) {
-      if (version === searchVersion) throw error;
+      if (version === searchVersion) {
+        $("#papertrail-next").hidden = !cursor;
+        throw error;
+      }
       return;
     }
     if (version !== searchVersion) return;
     selectionName = session.researcher?.name || "";
     searchKind = data.kind;
     suggestions = data.papers;
-    if (searchKind !== "orcid") renderAuthorChoices(author);
+    if (!fromPaperTrail && searchKind !== "orcid") renderAuthorChoices(author);
     renderSuggestions();
+    if (fromPaperTrail) {
+      papertrailPages.add(cursor);
+      papertrailCursor = data.cursor;
+      $("#papertrail-next").hidden = !papertrailCursor || papertrailPages.has(papertrailCursor);
+      status(data.skipped ? data.skipped + " record(s) had incomplete or invalid metadata."
+        : suggestions.length ? "Select the papers you want to add from this page." : "");
+      return;
+    }
     if (!suggestions.length) $("#suggestions").replaceChildren(node("p", "No papers found."));
     status(data.warning || "");
   });
-});
+}
 $("#orcid-form").addEventListener("submit", event => {
   event.preventDefault();
   run(event.submitter, async () => {
