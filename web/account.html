@@ -51,6 +51,24 @@
           <div class="institution-field"><label for="profile-institution">Institution</label> <input id="profile-institution" maxlength="200"><div id="profile-institution-picker"></div></div>
           <button type="submit">Save profile</button>
         </form>
+        <section id="affiliation-email" hidden>
+          <h3>Institutional email</h3>
+          <p id="affiliation-email-status" role="status"></p>
+          <form id="affiliation-email-send" hidden>
+            <label for="institutional-email">Institutional email address</label>
+            <input id="institutional-email" type="email" required maxlength="254">
+            <button type="submit">Send code</button>
+            <p class="note">Your email address stays private. Your profile shows the date it was confirmed.</p>
+          </form>
+          <form id="affiliation-email-confirm" hidden>
+            <label for="affiliation-code">Verification code</label>
+            <input id="affiliation-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" required>
+            <button type="submit">Confirm code</button>
+          </form>
+          <form id="affiliation-email-remove" hidden>
+            <button type="submit">Remove email confirmation</button>
+          </form>
+        </section>
       </details>
       <section><h2>Your labs</h2><div id="my-labs"></div></section>
       <details>

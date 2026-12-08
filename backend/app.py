@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .affiliation_email import AffiliationEmail
 from .institutions import search_institutions
 from .papertrail import read_page as read_papertrail_page
 from .oauth import client_metadata, make_client
@@ -88,6 +89,14 @@ class ResearcherProfile(Input):
     institution: str = Field(default="", max_length=200)
 
 
+class AffiliationEmailAddress(Input):
+    email: str = Field(min_length=3, max_length=254)
+
+
+class AffiliationEmailCode(Input):
+    code: str = Field(pattern=r"^[0-9]{8}$")
+
+
 class OrcidChoice(Input):
     orcid: str = Field(max_length=100)  # Empty removes the ORCID iD.
 
@@ -152,6 +161,7 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
         if not mount or not Path(state_dir).resolve().is_relative_to(Path(mount).resolve()):
             raise ValueError("Attach a persistent Railway volume containing OPEN_ARCHIVE_STATE_DIR.")
     database = Database(state_dir or ROOT / ".local")
+    affiliation = AffiliationEmail(database)
     if secure:
         client_metadata(database, origin)  # Create the signing key once at startup.
     searcher = searcher or ArxivSearch()
@@ -237,6 +247,8 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
     @app.middleware("http")
     async def security(request, call_next):
         limits = {"/api/session": 60, "/auth/login": 10, "/api/arxiv/search": 10, "/api/doi/lookup": 10, "/api/papers/search": 10, "/api/institutions/search": 60, "/api/labs": 10, "/api/profile": 20, "/api/profile/author": 20, "/api/profile/orcid": 20}
+        limits["/api/profile/affiliation-email"] = 20
+        limits["/api/profile/affiliation-email/confirm"] = 20
         if request.url.path in limits and not rate_limit(request, limits[request.url.path]):
             return JSONResponse({"detail": "Too many requests. Try again in a minute."}, status_code=429,
                                 headers={"Retry-After": "60"})
@@ -287,6 +299,10 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
         researcher = researcher_for(did) if did else None
         response.body = json.dumps({"csrf": data["csrf"], "user": {"did": did, "handle": data.get("handle")} if did else None,
                                     "researcher": researcher,
+                                    "affiliationEmail": {
+                                        "available": affiliation.eligible(researcher.get("institution")) if researcher else False,
+                                        "confirmedOn": affiliation.verified_date(researcher),
+                                    },
                                     "labs": public_config()["labs"]}).encode()
         response.headers["content-length"] = str(len(response.body))
         return response
@@ -387,6 +403,30 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
                    "name": payload.name.strip(), "did": session.did, "handle": session.handle, "autoCreated": False}
         database.save_directory_entry("researchers", identifier, session.did, profile)
         return {"researcher": profile}
+
+    @app.post("/api/profile/affiliation-email")
+    async def send_affiliation_email(payload: AffiliationEmailAddress, request: Request):
+        _, _, _, session = await authenticated(request)
+        profile = researcher_for(session.did)
+        if not profile or not affiliation.eligible(profile.get("institution")):
+            raise HTTPException(400, "Email verification is unavailable for the institution saved on your profile.")
+        await affiliation.start(session.did, profile["institution"], payload.email.strip())
+        return {"ok": True}
+
+    @app.post("/api/profile/affiliation-email/confirm")
+    async def confirm_affiliation_email(payload: AffiliationEmailCode, request: Request):
+        _, _, _, session = await authenticated(request)
+        profile = researcher_for(session.did)
+        if not profile or not affiliation.eligible(profile.get("institution")):
+            raise HTTPException(400, "Email verification is unavailable for the institution saved on your profile.")
+        affiliation.confirm(session.did, profile["institution"], payload.code)
+        return {"confirmedOn": affiliation.verified_date(profile)}
+
+    @app.delete("/api/profile/affiliation-email")
+    async def remove_affiliation_email(request: Request):
+        _, _, _, session = await authenticated(request)
+        database.remove_affiliation(session.did)
+        return {"ok": True}
 
     @app.put("/api/profile/orcid")
     async def save_orcid(payload: OrcidChoice, request: Request):
@@ -741,8 +781,12 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
         account = '<a href="https://bsky.app/profile/' + escape(researcher["did"], quote=True) + '">@' + escape(researcher["handle"]) + '</a>' if researcher.get("did") else "No ATProto account linked yet."
         orcid = ('ORCID iD: <a href="https://orcid.org/' + escape(researcher["orcid"], quote=True) + '">' +
                  escape(researcher["orcid"]) + '</a> (self-provided, not verified)') if researcher.get("orcid") else ""
+        confirmed_on = affiliation.verified_date(researcher)
+        affiliation_note = ("Institutional email confirmed on " + confirmed_on if confirmed_on
+                            else "Self-reported affiliation" if researcher.get("institution") else "")
         return render_public("researcher.html", {"ID": escape(identifier), "NAME": escape(researcher["name"]),
             "INSTITUTION": escape(researcher.get("institution", "")), "ACCOUNT": account, "ORCID": orcid,
+            "AFFILIATION_NOTE": escape(affiliation_note),
             "AFFILIATIONS": directory_html(labs, "labs"), "PUBLICATIONS": ""})
 
     @app.get("/labs/{identifier}/")
