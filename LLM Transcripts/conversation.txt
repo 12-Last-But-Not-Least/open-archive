@@ -7,6 +7,21 @@ Local user-directory prefixes and credential-shaped strings are redacted. Images
 Statements reflect what was said at the time, including plans, corrections, and later changes.
 Snapshot includes messages saved when the export ran; later replies appear in the next export.
 
+Conversation d91b4d5580a849c7
+
+User — 2026-12-08T16:54:24.769Z
+
+I am assigned this issue [https://github.com/12-Last-But-Not-Least/open-archive/issues/45](https://github.com/12-Last-But-Not-Least/open-archive/issues/45)
+Currently we need to type in bluesky username manually, and we want to change it to a Sign In with BlueSky Button. Please implement this following the codebase frontend convention
+
+--------------------
+
+Assistant (progress update) — 2026-12-08T16:54:27.122Z
+
+I’ll read issue #45 and trace the current Bluesky flow, then implement the sign-in button using the project’s frontend conventions.
+
+Earlier conversations
+
 User — 2026-11-23T00:07:52.118Z
 
 Please solve this issue locally and do not commit yet [https://github.com/12-Last-But-Not-Least/open-archive/issues/14](https://github.com/12-Last-But-Not-Least/open-archive/issues/14)
