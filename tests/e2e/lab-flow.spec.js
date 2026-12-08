@@ -37,17 +37,25 @@ test('two researchers create a lab, join, publish and update its public page', a
     await expect(page.locator('#identity')).toHaveText('@' + handle);
   }
   async function profile(page, name) {
-    await page.locator('#account summary').filter({hasText: 'Create or edit your researcher profile'}).click();
+    await page.locator('details:has(> #profile-edit) > summary').click();
     await page.getByLabel('Your name', {exact: true}).fill(name);
     const institution = page.locator('#profile-institution');
     if (name === 'Lab Owner') {
       await institution.fill('UC San D');
       await expect(page.getByRole('option', {name: 'University of California San Diego'})).toBeVisible();
+      const profileSaves = [];
+      const observeSave = request => {
+        if (request.method() === 'PUT' && new URL(request.url()).pathname === '/api/profile') profileSaves.push(request);
+      };
+      page.on('request', observeSave);
+      await institution.press('Enter');
       await institution.press('ArrowDown');
       await expect(institution).toHaveAttribute('aria-activedescendant', 'profile-institution-option-0');
       await institution.press('Enter');
       await expect(institution).toHaveValue('University of California San Diego');
       await expect(institution).toHaveAttribute('aria-expanded', 'false');
+      page.off('request', observeSave);
+      expect(profileSaves).toHaveLength(0);
     } else {
       await institution.fill('Example University');
       await expect(page.getByRole('status').filter({hasText: 'No matches.'})).toBeVisible();
@@ -207,7 +215,8 @@ test('two researchers create a lab, join, publish and update its public page', a
     await expect(publications).not.toContainText('Shared lab research');
     unavailableRepo = null;
     member.once('dialog', dialog => dialog.accept());
-    await member.getByRole('button', {name: 'Remove researcher profile', exact: true}).click();
+    await member.locator('details:has(> #profile-edit) > summary').click();
+    await member.getByRole('button', {name: 'Remove public profile', exact: true}).click();
     await expect(nameGuidance).toBeVisible();
     expect(errors).toEqual([]);
     expect(unexpected).toEqual([]);

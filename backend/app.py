@@ -302,6 +302,7 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
                                     "affiliationEmail": {
                                         "available": affiliation.eligible(researcher.get("institution")) if researcher else False,
                                         "confirmedOn": affiliation.verified_date(researcher),
+                                        "codePending": bool(researcher and affiliation.pending_challenge(did, researcher.get("institution"))),
                                     },
                                     "labs": public_config()["labs"]}).encode()
         response.headers["content-length"] = str(len(response.body))
