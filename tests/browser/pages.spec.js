@@ -144,6 +144,7 @@ test('create a profile without publications', async ({page, mock}, info) => {
 
 for (const path of ['/publications/', `/labs/${lab.id}/`]) {
   test(`publication search and pagination: ${path}`, async ({page, mock}) => {
+    test.skip(process.env.PLAYWRIGHT_PREVIEW_VERSION === 'before', 'Pagination is introduced by this PR.');
     const records = Array.from({length: 125}, (_, i) => ({
       uri: `at://${researcher.did}/io.github.12-last-but-not-least.publication/paper-${i}`,
       value: {
