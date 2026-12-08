@@ -127,6 +127,18 @@ section[aria-labelledby="how-it-works"] {
   font-size: .925rem;
 }
 .publication .links a { margin-right: 1rem; }
+#publication-search:not([hidden]), #publication-pagination:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem .75rem;
+}
+#publication-search { max-width: 36rem; }
+#publication-search label { flex-basis: 100%; margin: 0; }
+#publication-query { flex: 1 1 16rem; min-width: 0; }
+#publication-search button { margin: 0; }
+#publication-pagination { margin-top: 1rem; }
+#publication-count { margin: 0 auto 0 0; }
 footer { padding-block: 1.25rem; border-top: 1px solid var(--alabaster-grey); font-size: .875rem; }
 
 /* Account forms and shared controls */
