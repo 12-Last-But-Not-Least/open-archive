@@ -1059,3 +1059,62 @@ def test_lab_ownership_transfer_concurrent_requests(setup):
     with database.connect() as db:
         owner = db.execute("SELECT owner FROM directory_entries WHERE kind='labs' AND id=?", (lab_id,)).fetchone()["owner"]
     assert owner == winner
+
+
+def test_affiliation_email_optional_and_disabled(setup):
+    client, _, network, _ = setup
+    login(client, network)
+    assert client.get("/api/session").json()["affiliationEmail"] == {"available": False, "confirmedOn": None}
+    result = client.post("/api/profile/affiliation-email", json={"email": "test@ucsd.edu"}, headers=headers(client))
+    assert result.status_code == 400
+
+
+def test_affiliation_email_confirms_only_the_saved_institution(tmp_path, monkeypatch):
+    monkeypatch.setenv("RESEND_API_KEY", "test-key")
+    monkeypatch.setenv("AFFILIATION_EMAIL_FROM", "Open Archive <verify@mail.example.org>")
+    monkeypatch.setenv("AFFILIATION_EMAIL_DOMAINS", '{"ucsd.edu":"University of California San Diego"}')
+    network = {"requests": [], "records": {}, "revoked": []}
+    app = create_app(directory=tmp_path, oauth_factory=lambda *args: FakeOAuth(*args, network))
+    address = "test@ucsd.edu"
+    profile = {"name": "Researcher", "institution": "University of California San Diego"}
+    endpoint = "/api/profile/affiliation-email"
+    emails = []
+
+    async def send(_, url, *, headers, json):
+        assert url == "https://api.resend.com/emails"
+        assert headers["Authorization"] == "Bearer test-key"
+        assert json["to"] == [address]
+        emails.append(json["text"])
+        return httpx.Response(200, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", send)
+    with TestClient(app, base_url=ORIGIN) as client:
+        assert client.post(endpoint, json={"email": address}, headers=headers(client)).status_code == 401
+        login(client, network)
+        token = headers(client)
+        researcher = client.put("/api/profile", json=profile, headers=token).json()["researcher"]
+        public_path = f'/researchers/{researcher["id"]}/'
+        assert "Self-reported affiliation" in client.get(public_path).text
+        assert client.get("/api/session").json()["affiliationEmail"]["available"]
+        assert client.post(endpoint, json={"email": "test@ucsd.edu.other.org"}, headers=token).status_code == 400
+        assert client.post(endpoint, json={"email": address}, headers=token).status_code == 200
+        assert client.post(endpoint, json={"email": address}, headers=token).status_code == 429
+        assert len(emails) == 1
+        code = emails[0].split()[5].rstrip(".")
+        incorrect = "00000000" if code != "00000000" else "11111111"
+        assert client.post(endpoint + "/confirm", json={"code": incorrect}, headers=token).status_code == 400
+        with TestClient(app, base_url=ORIGIN) as other:
+            login(other, network, "other.bsky.social")
+            other_token = headers(other)
+            assert other.put("/api/profile", json=profile, headers=other_token).status_code == 200
+            assert other.post(endpoint + "/confirm", json={"code": code}, headers=other_token).status_code == 400
+        result = client.post(endpoint + "/confirm", json={"code": code}, headers=token)
+        assert result.status_code == 200
+        assert client.post(endpoint + "/confirm", json={"code": code}, headers=token).status_code == 400
+        assert "Institutional email confirmed on " + result.json()["confirmedOn"] in client.get(public_path).text
+        for path in (public_path, "/data/site.json", "/api/session"):
+            assert address not in client.get(path).text
+        assert client.put("/api/profile", json={**profile, "institution": "Another institution"}, headers=token).status_code == 200
+        assert client.put("/api/profile", json=profile, headers=token).status_code == 200
+        assert "Self-reported affiliation" in client.get(public_path).text
+        assert client.get("/api/session").json()["affiliationEmail"]["confirmedOn"] is None

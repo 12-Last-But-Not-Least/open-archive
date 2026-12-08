@@ -108,10 +108,14 @@ class Database:
     def save_directory_entry(self, kind, identifier, owner, value):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            current = db.execute("SELECT owner FROM directory_entries WHERE kind = ? AND id = ?",
+            current = db.execute("SELECT owner, value FROM directory_entries WHERE kind = ? AND id = ?",
                                  (kind, identifier)).fetchone()
             if current and current["owner"] != owner:
                 raise ValueError("This entry already belongs to another account.")
+            if kind == "researchers" and current and (
+                normalized_name(json.loads(current["value"]).get("institution")) != normalized_name(value.get("institution"))
+            ):
+                self.clear_affiliation(db, owner)
             db.execute("INSERT INTO directory_entries VALUES (?, ?, ?, ?) ON CONFLICT(kind, id) DO UPDATE SET value=excluded.value",
                        (kind, identifier, owner, json.dumps(value)))
 
@@ -209,9 +213,19 @@ class Database:
             else:
                 raise ValueError("Unknown action.")
 
+    @staticmethod
+    def clear_affiliation(db, did):
+        db.execute("DELETE FROM private_data WHERE key IN (?, ?)",
+                   ("affiliation:challenge:" + did, "affiliation:confirmed:" + did))
+
+    def remove_affiliation(self, did):
+        with self.connect() as db:
+            self.clear_affiliation(db, did)
+
     def remove_researcher(self, did):
         with self.connect() as db:
             db.execute("DELETE FROM directory_entries WHERE kind = 'researchers' AND owner = ?", (did,))
+            self.clear_affiliation(db, did)
             # Retain lab roles: deleting a public profile must not orphan labs.
 
 

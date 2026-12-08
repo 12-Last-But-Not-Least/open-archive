@@ -202,6 +202,39 @@ function showOrcid() {
   $("#orcid-search").hidden = !session?.researcher?.orcid;
 }
 
+function showAffiliationEmail() {
+  const {available, confirmedOn} = session.affiliationEmail || {};
+  $("#affiliation-email").hidden = !available && !confirmedOn;
+  $("#affiliation-email-send").hidden = !available;
+  $("#affiliation-email-confirm").hidden = !available;
+  $("#affiliation-email-remove").hidden = !confirmedOn;
+  $("#affiliation-email-status").textContent = confirmedOn ? "Institutional email confirmed on " + confirmedOn : "";
+}
+
+for (const [action, method, field, key, message] of [
+  ["send", "POST", "institutional-email", "email", "Check your email for a code."],
+  ["confirm", "POST", "affiliation-code", "code", ""],
+  ["remove", "DELETE", null, null, "Email confirmation removed."],
+]) {
+  $("#affiliation-email-" + action).addEventListener("submit", event => {
+    event.preventDefault();
+    const button = event.submitter;
+    const feedback = $("#affiliation-email-status");
+    const input = field && $("#" + field);
+    const path = "/api/profile/affiliation-email" + (action === "confirm" ? "/confirm" : "");
+    button.disabled = true;
+    api(path, method, input ? {[key]: input.value.trim()} : undefined).then(result => {
+      if (input) input.value = "";
+      if (action !== "send") {
+        session.affiliationEmail.confirmedOn = result.confirmedOn || null;
+        showAffiliationEmail();
+      }
+      if (message) feedback.textContent = message;
+      if (action === "send") $("#affiliation-code").focus();
+    }).catch(error => { feedback.textContent = error.message; }).finally(() => { button.disabled = false; });
+  });
+}
+
 let choosingAuthor = false;
 
 function candidate(paper, index) {
@@ -431,6 +464,7 @@ async function load() {
     $("#author").value = session.researcher.name;
   }
   showOrcid();
+  showAffiliationEmail();
   if (searchKind !== "papertrail") {
     searchKind = "";
     ({papers: suggestions} = await api("/api/suggestions"));

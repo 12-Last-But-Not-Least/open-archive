@@ -63,3 +63,14 @@ The test server binds only to `127.0.0.1:8001`, uses a temporary database remove
 Institution suggestions in Account use the [Research Organization Registry (ROR)](https://ror.readme.io/docs/api-query).
 The lookup sends only the institution search text to ROR. You can always type and save another name.
 Selecting a suggestion does not verify anyone's affiliation.
+
+
+## Optional institutional email verification
+
+Keep this disabled by leaving the following variables unset. To enable the pilot, verify a sending subdomain in Resend and set these variables on the Railway backend service.
+
+- `RESEND_API_KEY` is a sending-only API key for the verified domain. Store it as a service secret.
+- `AFFILIATION_EMAIL_FROM` is the verified sender, such as `Open Archive <verify@mail.example.org>`.
+- `AFFILIATION_EMAIL_DOMAINS` maps exact email domains to the saved institution names as JSON. For example, `{"ucsd.edu":"University of California San Diego"}`. Names are matched without regard to case or extra spaces.
+
+The flow is inside the existing researcher profile editor. Codes expire after 10 minutes. The app allows five guesses per code, five sends per account per UTC day, and 90 sends across the app per UTC day. The public profile displays the date of the mailbox check for up to a year. Changing or deleting the institution clears the check. The backend sends the address to Resend for delivery and stores no address. Codes and verification state stay in the existing encrypted SQLite store.
