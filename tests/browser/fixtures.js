@@ -53,6 +53,7 @@ export const test = base.extend({
           {name: 'Alex Example', did: 'did:example:alex', role: 'member'}]}] : []});
       if (p === '/api/suggestions') return json({papers: []});
       if (p === '/api/publications') return json({papers: state.profile ? [paper] : []});
+      if (p === '/api/institutions/search') return json({institutions: []});
       if (p === '/api/papers/search') return json({papers: [paper]});
       if (p === '/api/profile' && route.request().method() === 'PUT') { state.profile = true; state.researcher = {...researcher, ...route.request().postDataJSON()}; return json({researcher: state.researcher}); }
       if (p === '/api/profile/author') { state.profile = true; return json({researcher}); }
