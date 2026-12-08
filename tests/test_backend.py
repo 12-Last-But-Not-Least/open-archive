@@ -1064,7 +1064,9 @@ def test_lab_ownership_transfer_concurrent_requests(setup):
 def test_affiliation_email_optional_and_disabled(setup):
     client, _, network, _ = setup
     login(client, network)
-    assert client.get("/api/session").json()["affiliationEmail"] == {"available": False, "confirmedOn": None}
+    session = client.get("/api/session").json()
+    assert session["affiliationEmail"] == {"available": False, "confirmedOn": None}
+    assert 'class="affiliation-badge' not in client.get(f'/researchers/{session["researcher"]["id"]}/').text
     result = client.post("/api/profile/affiliation-email", json={"email": "test@ucsd.edu"}, headers=headers(client))
     assert result.status_code == 400
 
@@ -1094,7 +1096,9 @@ def test_affiliation_email_confirms_only_the_saved_institution(tmp_path, monkeyp
         token = headers(client)
         researcher = client.put("/api/profile", json=profile, headers=token).json()["researcher"]
         public_path = f'/researchers/{researcher["id"]}/'
-        assert "Self-reported affiliation" in client.get(public_path).text
+        public_profile = client.get(public_path).text
+        assert 'affiliation-badge--self-reported' in public_profile
+        assert '<span class="affiliation-tooltip" aria-hidden="true">Self-reported affiliation</span>' in public_profile
         assert client.get("/api/session").json()["affiliationEmail"]["available"]
         assert client.post(endpoint, json={"email": "test@ucsd.edu.other.org"}, headers=token).status_code == 400
         assert client.post(endpoint, json={"email": address}, headers=token).status_code == 200
@@ -1111,10 +1115,16 @@ def test_affiliation_email_confirms_only_the_saved_institution(tmp_path, monkeyp
         result = client.post(endpoint + "/confirm", json={"code": code}, headers=token)
         assert result.status_code == 200
         assert client.post(endpoint + "/confirm", json={"code": code}, headers=token).status_code == 400
-        assert "Institutional email confirmed on " + result.json()["confirmedOn"] in client.get(public_path).text
+        public_profile = client.get(public_path).text
+        assert 'class="affiliation-badge" tabindex="0" role="img" aria-label="Affiliation confirmed"' in public_profile
+        assert "✓" in public_profile
+        assert result.json()["confirmedOn"] not in public_profile
+        assert client.get("/api/session").json()["affiliationEmail"]["confirmedOn"] == result.json()["confirmedOn"]
         for path in (public_path, "/data/site.json", "/api/session"):
             assert address not in client.get(path).text
         assert client.put("/api/profile", json={**profile, "institution": "Another institution"}, headers=token).status_code == 200
         assert client.put("/api/profile", json=profile, headers=token).status_code == 200
-        assert "Self-reported affiliation" in client.get(public_path).text
+        public_profile = client.get(public_path).text
+        assert 'affiliation-badge--self-reported' in public_profile
+        assert 'aria-label="Affiliation confirmed"' not in public_profile
         assert client.get("/api/session").json()["affiliationEmail"]["confirmedOn"] is None

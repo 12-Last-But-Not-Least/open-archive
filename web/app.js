@@ -283,7 +283,8 @@ function renderProfile(config, page, id, root, apiRoot) {
   const entry = config[page === "researcher" ? "researchers" : "labs"].find(item => item.id === id);
   if (!entry) throw new Error("Profile not found");
   document.querySelector(".profile h1").textContent = entry.name;
-  document.querySelector(".profile .institution").textContent = entry.institution || "";
+  const institution = document.querySelector(page === "researcher" ? "#researcher-institution" : ".profile .institution");
+  institution.textContent = entry.institution || "";
   document.title = entry.name + " · Open Archive";
   const profileLink = (item, kind) => {
     const anchor = element("a", item.name);
