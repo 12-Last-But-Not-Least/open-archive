@@ -27,10 +27,11 @@ class FakeOAuth:
     async def start_authorization(self, handle):
         import secrets
         self.network["state"] = state = secrets.token_urlsafe(32)
+        did = self.network.get("accounts", {}).get(handle, DID if handle == "bhackel.bsky.social" else OTHER)
         await self.state_store.save_state(OAuthState(
             state=state, pkce_verifier="test-verifier", redirect_uri=self.origin + "/auth/callback",
             scope=SCOPE, authserver_iss="https://bsky.social", dpop_private_key=ec.generate_private_key(ec.SECP256R1()),
-            dpop_authserver_nonce="test-nonce", did=DID if handle == "bhackel.bsky.social" else OTHER, handle=handle))
+            dpop_authserver_nonce="test-nonce", did=did, handle=handle))
         return "https://bsky.social/oauth/authorize?request_uri=test", state
 
     async def handle_callback(self, code, state, iss):
