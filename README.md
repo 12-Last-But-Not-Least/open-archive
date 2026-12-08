@@ -2,7 +2,7 @@
 
 [Open the site](https://open-archive-production.up.railway.app/).
 
-Sign in with your AT Protocol handle (for example `username.bsky.social`). In Account, create a researcher profile with your name and institution, or choose your author name from publication search. You do not need a paper to have a profile.
+In Account, select **Sign in with Bluesky** and choose your account on Bluesky. Then create a researcher profile with your name and institution, or choose your author name from publication search. You do not need a paper to have a profile.
 
 Create a lab, share its invitation link, and let members join with their own accounts. The creator owns the lab; owners can assign admins, and admins can invite/remove members. Public lab pages collect publications from current members, with coauthor duplicates combined. Add papers through search in Account; publication records are written to your own AT Protocol account. Pages read records on load or Refresh, not through a background polling job.
 

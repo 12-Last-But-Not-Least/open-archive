@@ -68,10 +68,6 @@ class InstitutionQuery(Input):
     query: str = Field(min_length=3, max_length=80)
 
 
-class Login(Input):
-    handle: str = Field(min_length=3, max_length=253, pattern=r"^@?[a-zA-Z0-9.:-]+$")
-
-
 class Search(Input):
     author: str = Field(min_length=2, max_length=120, pattern=r"^[\w .,'’\-]+$")
 
@@ -309,7 +305,7 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
         return response
 
     @app.post("/auth/login")
-    async def login(payload: Login, request: Request):
+    async def login(request: Request):
         key, data = browser(request)
         if data.get("did"):
             raise HTTPException(409, "Sign out before switching accounts.")
@@ -319,9 +315,9 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
         database.put("browser:" + key, data)
         client = oauth_factory(database, key, origin)
         try:
-            url, state = await client.start_authorization(payload.handle.strip().removeprefix("@"))
+            url, state = await client.start_bluesky_authorization()
         except Exception:
-            raise HTTPException(502, "Could not start ATProto login. Check the handle and try again.") from None
+            raise HTTPException(502, "Could not open Bluesky sign-in. Try again.") from None
         database.put("login:" + state, {"browser": key}, ttl=600)
         return {"url": url}
 

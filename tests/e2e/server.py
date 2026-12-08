@@ -6,6 +6,7 @@ search and PDS are simulated. Each invocation uses a disposable database.
 import importlib
 import subprocess
 import sys
+from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
@@ -16,22 +17,22 @@ sys.path.insert(0, str(ROOT))
 import httpx
 import uvicorn
 from fastapi import FastAPI
-from tests.support import FakeOAuth, PAPER
+from fastapi.responses import HTMLResponse
+from tests.support import DID, OTHER, FakeOAuth, PAPER
 
 backend = importlib.import_module("backend.app")
 ORIGIN = "http://127.0.0.1:8001"
 network = {"requests": [], "records": {}, "revoked": []}
-network["accounts"] = {"papertrail-desktop.test": "did:plc:" + "b" * 24,
+network["accounts"] = {"bhackel.bsky.social": DID, "member.bsky.social": OTHER,
+                       "papertrail-desktop.test": "did:plc:" + "b" * 24,
                        "papertrail-mobile.test": "did:plc:" + "c" * 24}
 paper = {**PAPER, "title": "Shared lab research", "authors": ["Lab Member"]}
 
 
 class OAuth(FakeOAuth):
-    async def start_authorization(self, handle):
-        _, state = await super().start_authorization(handle)
-        return ORIGIN + "/auth/callback?" + urlencode({
-            "state": state, "code": "test-code", "iss": "https://bsky.social",
-        }), state
+    async def start_bluesky_authorization(self):
+        _, state = await super().start_bluesky_authorization()
+        return ORIGIN + "/__test__/bluesky?" + urlencode({"state": state}), state
 
 
 class Search:
@@ -44,7 +45,7 @@ async def no_results(*args, **kwargs):
 
 
 async def papertrail_page(session, cursor):
-    if session.handle in network["accounts"]:
+    if session.handle.startswith("papertrail-"):
         return [{**PAPER, "id": "doi:10.1234/popup", "doi": "10.1234/popup",
                  "arxivId": "", "source": "papertrail", "title": "PaperTrail sign-in sample"}], None, 0
     return [], None, 0
@@ -71,6 +72,17 @@ if __name__ == "__main__":
         @app.get("/__test__/records")
         async def records(repo: str):
             return {"records": network["records"].get(repo, [])}
+
+        @app.get("/__test__/bluesky", response_class=HTMLResponse)
+        async def bluesky(state: str):
+            options = "".join(f"<option>{escape(handle)}</option>" for handle in network["accounts"])
+            return f"""<!doctype html><title>Test Bluesky sign-in</title>
+            <form action="/auth/callback">
+              <input type="hidden" name="state" value="{escape(state, quote=True)}">
+              <input type="hidden" name="iss" value="https://bsky.social">
+              <label>Bluesky account <select name="code">{options}</select></label>
+              <button type="submit">Authorize</button>
+            </form>"""
 
         app.mount("/", backend.create_app(directory=directory, origin=ORIGIN,
             oauth_factory=lambda *args: OAuth(*args, network), searcher=Search()))

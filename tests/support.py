@@ -1,4 +1,5 @@
 """Shared deterministic OAuth, PDS and search doubles for local tests only."""
+import secrets
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -24,23 +25,24 @@ class FakeOAuth:
         self.network = network
         self.origin = origin
 
-    async def start_authorization(self, handle):
-        import secrets
+    async def start_bluesky_authorization(self):
         self.network["state"] = state = secrets.token_urlsafe(32)
-        did = self.network.get("accounts", {}).get(handle, DID if handle == "bhackel.bsky.social" else OTHER)
         await self.state_store.save_state(OAuthState(
             state=state, pkce_verifier="test-verifier", redirect_uri=self.origin + "/auth/callback",
             scope=SCOPE, authserver_iss="https://bsky.social", dpop_private_key=ec.generate_private_key(ec.SECP256R1()),
-            dpop_authserver_nonce="test-nonce", did=did, handle=handle))
+            dpop_authserver_nonce="test-nonce"))
         return "https://bsky.social/oauth/authorize?request_uri=test", state
 
     async def handle_callback(self, code, state, iss):
         saved = await self.state_store.get_state(state)
-        if not saved or iss != saved.authserver_iss or code != "test-code":
+        if not saved or iss != saved.authserver_iss:
             raise ValueError("Invalid callback")
+        did = self.network.get("accounts", {}).get(code)
+        if did is None:
+            raise ValueError("Invalid account selection")
         await self.state_store.delete_state(state)
         session = OAuthSession(
-            did=saved.did, handle=saved.handle, pds_url="https://example.test", authserver_iss=iss,
+            did=did, handle=code, pds_url="https://example.test", authserver_iss=iss,
             access_token="test-secret-access", refresh_token="test-secret-refresh", dpop_private_key=saved.dpop_private_key,
             dpop_authserver_nonce="test-nonce", scope=SCOPE, expires_at=datetime.now(timezone.utc) + timedelta(hours=1))
         await self.session_store.save_session(session)

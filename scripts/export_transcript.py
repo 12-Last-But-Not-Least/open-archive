@@ -1,14 +1,25 @@
 """Export user-facing messages from a saved Codex conversation."""
 
 import argparse
+import hashlib
 import json
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+HEADER = (
+    "Open Archive — development conversation\n\n"
+    "New conversation groups are added at the top. Messages within each group are chronological. Timestamps are UTC.\n"
+    "Includes user messages, assistant replies, and progress updates describing actions.\n"
+    "Internal instructions, reasoning, raw tool calls/results, and image files are omitted.\n"
+    "Local user-directory prefixes and credential-shaped strings are redacted. Images are marked.\n"
+    "Statements reflect what was said at the time, including plans, corrections, and later changes.\n"
+    "Snapshot includes messages saved when the export ran; later replies appear in the next export.\n\n"
+)
+GROUP_HEADING = re.compile(r"^Conversation [0-9a-f]{16}$|^Conversation [0-9a-f-]{36}$|^Earlier conversations$", re.MULTILINE)
 
 
-def export(source, destination):
+def export(source, destination, thread_id):
     entries, seen = [], set()
     for line in source.read_text(encoding="utf-8").splitlines():
         try:
@@ -43,17 +54,20 @@ def export(source, destination):
             entries.append(f"{role}{phase} — {record.get('timestamp', '')}\n\n{text.strip()}")
     if not entries:
         raise ValueError("No user-facing messages found; existing transcript was left unchanged.")
-    header = (
-        "Open Archive — development conversation\n\n"
-        "Exported from the saved chat history in chronological order; timestamps are UTC.\n"
-        "Includes user messages, assistant replies, and progress updates describing actions.\n"
-        "Internal instructions, reasoning, raw tool calls/results, and image files are omitted.\n"
-        "Local user-directory prefixes and credential-shaped strings are redacted. Images are marked.\n"
-        "Statements reflect what was said at the time, including plans, corrections, and later changes.\n"
-        "Snapshot includes messages saved when the export ran; later replies appear in the next export.\n\n"
-    )
+    thread_id = thread_id.lower()
+    group_key = hashlib.sha256(thread_id.encode()).hexdigest()[:16]
+    heading = "Conversation " + group_key
+    replaced_headings = {heading, "Conversation " + thread_id}
+    group = heading + "\n\n" + "\n\n--------------------\n\n".join(entries)
+    previous = destination.read_text(encoding="utf-8").removeprefix(HEADER) if destination.exists() else ""
+    starts = [match.start() for match in GROUP_HEADING.finditer(previous)]
+    groups = [previous[start:end].rstrip() for start, end in zip(starts, starts[1:] + [len(previous)])]
+    groups = [saved for saved in groups if saved.split("\n", 1)[0] not in replaced_headings]
+    legacy = previous[:starts[0] if starts else len(previous)].rstrip()
+    if legacy:
+        groups.append("Earlier conversations\n\n" + legacy)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(header + "\n\n--------------------\n\n".join(entries) + "\n", encoding="utf-8")
+    destination.write_text(HEADER + "\n\n".join([group, *groups]) + "\n", encoding="utf-8")
     print(f"Exported {len(entries)} messages to {destination.relative_to(ROOT)}")
 
 
@@ -66,7 +80,7 @@ def main():
     sources = list((Path.home() / ".codex" / "sessions").rglob(f"*{args.thread_id}.jsonl"))
     if len(sources) != 1:
         parser.error("Expected exactly one saved conversation for this thread.")
-    export(sources[0], ROOT / "LLM Transcripts" / "conversation.txt")
+    export(sources[0], ROOT / "LLM Transcripts" / "conversation.txt", args.thread_id)
 
 
 if __name__ == "__main__":

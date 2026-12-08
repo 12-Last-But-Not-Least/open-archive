@@ -16,12 +16,13 @@ test('PaperTrail offers a review once per sign-in with no permanent import contr
     else await dialog.accept();
   });
   async function signIn() {
-    await page.getByLabel('ATProto handle').fill(handle);
-    await page.getByRole('button', {name: 'Sign in', exact: true}).click();
+    await page.getByRole('button', {name: 'Sign in with Bluesky'}).click();
+    await page.getByLabel('Bluesky account').selectOption(handle);
+    await page.getByRole('button', {name: 'Authorize'}).click();
     await expect(page.locator('#identity')).toHaveText('@' + handle);
   }
   await page.goto('/account/');
-  await expect(page.getByRole('button', {name: 'Sign in', exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Sign in with Bluesky'})).toBeVisible();
   expect(reads).toBe(0);
   await signIn();
   await expect.poll(() => prompts.length).toBe(1);

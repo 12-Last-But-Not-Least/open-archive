@@ -529,7 +529,7 @@ $("#login").addEventListener("submit", event => {
   event.preventDefault();
   run(event.submitter, async () => {
     status("Opening sign-in…");
-    const data = await api("/auth/login", "POST", {handle: $("#handle").value.trim()});
+    const data = await api("/auth/login", "POST");
     location.assign(data.url);
   });
 });
@@ -653,7 +653,7 @@ load().then(() => { $("#find-papers").disabled = false; }).catch(error => status
 
 $("#invitation-dialog").addEventListener("close", () => {
   if (!session.user) {
-    $("#handle").focus();
+    $("#bluesky-sign-in").focus();
   } else if (!session.researcher) {
     const profileForm = $("#profile-edit");
     const details = profileForm.closest("details");

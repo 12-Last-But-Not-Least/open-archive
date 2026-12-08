@@ -32,8 +32,9 @@ test('two researchers create a lab, join, publish and update its public page', a
     return context.newPage();
   }
   async function signIn(page, handle) {
-    await page.getByLabel('ATProto handle').fill(handle);
-    await page.getByRole('button', {name: 'Sign in', exact: true}).click();
+    await page.getByRole('button', {name: 'Sign in with Bluesky'}).click();
+    await page.getByLabel('Bluesky account').selectOption(handle);
+    await page.getByRole('button', {name: 'Authorize'}).click();
     await expect(page.locator('#identity')).toHaveText('@' + handle);
   }
   async function profile(page, name) {
@@ -95,7 +96,7 @@ test('two researchers create a lab, join, publish and update its public page', a
     await expect(dialog).toContainText(labName);
     expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await member.getByRole('button', {name: 'Continue', exact: true}).click();
-    await expect(member.getByLabel('ATProto handle')).toBeFocused();
+    await expect(member.getByRole('button', {name: 'Sign in with Bluesky'})).toBeFocused();
     await signIn(member, 'member.bsky.social');
     const addPapers = member.getByRole('button', {name: 'Add selected papers', exact: true});
     const nameGuidance = member.locator('#paper-profile-guidance');

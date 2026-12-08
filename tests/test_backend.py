@@ -39,9 +39,10 @@ def headers(client):
 
 
 def login(client, network, handle="bhackel.bsky.social"):
-    response = client.post("/auth/login", json={"handle": handle}, headers=headers(client))
+    network.setdefault("accounts", {}).setdefault(handle, DID if handle == "bhackel.bsky.social" else OTHER)
+    response = client.post("/auth/login", headers=headers(client))
     assert response.status_code == 200
-    response = client.get("/auth/callback", params={"code": "test-code", "state": network["state"], "iss": "https://bsky.social"}, follow_redirects=False)
+    response = client.get("/auth/callback", params={"code": handle, "state": network["state"], "iss": "https://bsky.social"}, follow_redirects=False)
     assert response.status_code == 303 and response.headers["location"] == "/account/#signed-in"
     # Explicit test-only suggestion, never a production catalog.
     import hashlib
@@ -172,7 +173,7 @@ def test_login_rotates_cookie_keeps_tokens_private_and_logs_out(setup):
 
 def test_csrf_unauthenticated_writes_and_untrusted_hosts_are_rejected(setup):
     client, _, network, _ = setup
-    assert client.post("/auth/login", json={"handle": "bhackel.bsky.social"}).status_code == 403
+    assert client.post("/auth/login").status_code == 403
     assert client.post("/api/publications", json={"papers": [{"id": PAPER["id"]}]}, headers=headers(client)).status_code == 401
     login(client, network)
     bad = {**headers(client), "Origin": "https://evil.example"}
@@ -183,8 +184,9 @@ def test_csrf_unauthenticated_writes_and_untrusted_hosts_are_rejected(setup):
 
 def test_callback_requires_same_browser_issuer_and_one_time_state(setup):
     client, app, network, _ = setup
-    client.post("/auth/login", json={"handle": "bhackel.bsky.social"}, headers=headers(client))
-    params = {"code": "test-code", "state": network["state"], "iss": "https://bsky.social"}
+    network["accounts"] = {"bhackel.bsky.social": DID}
+    assert client.post("/auth/login", headers=headers(client)).status_code == 200
+    params = {"code": "bhackel.bsky.social", "state": network["state"], "iss": "https://bsky.social"}
     with TestClient(app, base_url=ORIGIN) as stranger:
         stranger.get("/api/session")
         assert stranger.get("/auth/callback", params=params).status_code == 400
@@ -192,6 +194,65 @@ def test_callback_requires_same_browser_issuer_and_one_time_state(setup):
     assert response.headers["location"] == "/account/?error=login"
     assert client.get("/auth/callback", params=params).status_code == 400
     assert client.get("/api/session").json()["user"] is None
+
+
+@pytest.mark.parametrize("account_issuer", ["https://bsky.social", "https://other.example"])
+def test_bluesky_oauth_uses_provider_and_verifies_selected_account(monkeypatch, tmp_path, account_issuer):
+    from types import SimpleNamespace
+    from atproto_oauth import OAuthClient
+    from atproto_oauth.exceptions import OAuthTokenError
+    from backend.oauth import BLUESKY_ISSUER, SCOPE, make_client
+
+    account_pds = "https://mushroom.example"
+    handle = "custom.example"
+    client = make_client(Database(tmp_path), "browser", ORIGIN)
+
+    async def metadata(issuer):
+        assert issuer == BLUESKY_ISSUER
+        return SimpleNamespace(issuer=issuer, authorization_endpoint=issuer + "/oauth/authorize",
+                               pushed_authorization_request_endpoint=issuer + "/oauth/par",
+                               token_endpoint=issuer + "/oauth/token")
+
+    async def token_request(self, *, token_url, params, **kwargs):
+        if token_url.endswith("/par"):
+            assert "login_hint" not in params
+            assert params["code_challenge_method"] == "S256"
+            return "par-nonce", httpx.Response(201, json={"request_uri": "urn:test:request"})
+        assert token_url == BLUESKY_ISSUER + "/oauth/token"
+        assert kwargs["dpop_nonce"] == "par-nonce"
+        return "token-nonce", httpx.Response(200, json={
+            "sub": DID, "scope": SCOPE, "access_token": "token", "token_type": "DPoP",
+        })
+
+    async def resolve(did, *, force_refresh):
+        assert did == DID and force_refresh
+        return SimpleNamespace(handle=handle, pds=account_pds)
+
+    async def discover(pds):
+        assert pds == account_pds
+        return account_issuer
+
+    monkeypatch.setattr("backend.oauth.fetch_authserver_metadata_async", metadata)
+    monkeypatch.setattr("atproto_oauth.client.fetch_authserver_metadata_async", metadata)
+    monkeypatch.setattr("backend.oauth.discover_authserver_from_pds_async", discover)
+    monkeypatch.setattr(OAuthClient, "_make_token_request", token_request)
+    monkeypatch.setattr(client._id_resolver.did, "resolve_atproto_data", resolve)
+
+    async def authorize():
+        url, state = await client.start_bluesky_authorization()
+        assert url.startswith(BLUESKY_ISSUER + "/oauth/authorize?")
+        saved = await client.state_store.get_state(state)
+        assert saved.did is None
+        if account_issuer == BLUESKY_ISSUER:
+            session = await client.handle_callback("test-code", state, BLUESKY_ISSUER)
+            assert (session.did, session.handle, session.pds_url) == (DID, handle, account_pds)
+        else:
+            with pytest.raises(OAuthTokenError, match="Account hosting"):
+                await client.handle_callback("test-code", state, BLUESKY_ISSUER)
+            assert await client.session_store.get_session(DID) is None
+        assert await client.state_store.get_state(state) is None
+
+    asyncio.run(authorize())
 
 
 def test_suggestions_do_not_publish_and_selected_import_is_idempotent(setup):
@@ -753,7 +814,9 @@ def test_empty_install_profile_lab_invitation_and_restart(tmp_path):
         directory = owner.get("/data/site.json").json()
         assert directory["researchers"] == [] and directory["labs"] == []
         assert owner.get("/labs/ucsd-arc/").status_code == 404
-        assert "username.bsky.social" in owner.get("/account/").text
+        account_page = owner.get("/account/").text
+        assert "Sign in with Bluesky" in account_page
+        assert 'name="handle"' not in account_page
         login(owner, network)
         assert owner.get("/api/session").json()["researcher"] is None
         assert owner.post("/api/labs", json={"name": "No owner profile", "institution": "University"}, headers=headers(owner)).status_code == 400

@@ -3,12 +3,16 @@
 from contextvars import ContextVar
 import base64
 import hashlib
+import secrets
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 from atproto_oauth import OAuthClient
 from atproto_oauth import client as protocol_client, metadata as protocol_metadata
-from atproto_oauth.exceptions import OAuthTokenError
-from atproto_oauth.metadata import discover_authserver_from_pds_async
+from atproto_oauth.exceptions import OAuthStateError, OAuthTokenError
+from atproto_oauth.metadata import discover_authserver_from_pds_async, fetch_authserver_metadata_async
+from atproto_oauth.models import OAuthSession, OAuthState
+from atproto_oauth.security import is_safe_url
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
@@ -17,6 +21,7 @@ from .storage import OAuthStore
 
 COLLECTION = "io.github.12-last-but-not-least.publication"
 SCOPE = f"atproto repo:{COLLECTION}?action=create&action=delete"
+BLUESKY_ISSUER = "https://bsky.social"
 refresh_did = ContextVar("refresh_did", default=None)
 
 # Replace both network factory imports in pinned atproto-oauth 0.1.0. Its URL
@@ -30,11 +35,63 @@ class ArchiveOAuthClient(OAuthClient):
         super().__init__(**kwargs)
         self._id_resolver = Resolver()
 
+    async def start_bluesky_authorization(self):
+        metadata = await fetch_authserver_metadata_async(BLUESKY_ISSUER)
+        if metadata.issuer != BLUESKY_ISSUER or not is_safe_url(metadata.authorization_endpoint):
+            raise OAuthStateError("Invalid Bluesky authorization server")
+        verifier, challenge = self._pkce.generate_pair()
+        dpop_key = self._dpop.generate_keypair()
+        state = secrets.token_urlsafe(32)
+        request_uri, nonce = await self._send_par_request(
+            authserver_meta=metadata, login_hint=None, pkce_challenge=challenge,
+            dpop_key=dpop_key, state=state,
+        )
+        await self.state_store.save_state(OAuthState(
+            state=state, pkce_verifier=verifier, redirect_uri=self.redirect_uri,
+            scope=self.scope, authserver_iss=metadata.issuer, dpop_private_key=dpop_key,
+            dpop_authserver_nonce=nonce,
+        ))
+        query = urlencode({"client_id": self.client_id, "request_uri": request_uri})
+        return f"{metadata.authorization_endpoint}?{query}", state
+
+    async def handle_callback(self, code, state, iss):
+        saved = await self.state_store.get_state(state)
+        if saved is None or saved.authserver_iss != iss:
+            raise OAuthStateError("Invalid state or issuer")
+        if saved.did is not None:
+            # Finish handle-based sign-ins that were already in flight during deployment.
+            return await super().handle_callback(code, state, iss)
+
+        # The pinned SDK verifies the selected DID but builds the session from
+        # the PDS and handle in state. Provider sign-in learns both at callback.
+        await self.state_store.delete_state(state)
+        token, nonce = await self._exchange_code_for_tokens(code=code, oauth_state=saved)
+        if not protocol_client._scopes_are_equivalent(self.scope, token.scope):
+            raise OAuthTokenError("Scope mismatch")
+        identity = await self._id_resolver.did.resolve_atproto_data(token.sub, force_refresh=True)
+        issuer = await discover_authserver_from_pds_async(identity.pds)
+        if issuer.rstrip("/") != saved.authserver_iss:
+            raise OAuthTokenError("Account hosting does not match the authorization server")
+        expires_at = (datetime.now(timezone.utc) + timedelta(seconds=token.expires_in)
+                      if token.expires_in is not None else None)
+        session = OAuthSession(
+            did=token.sub, handle=identity.handle, pds_url=identity.pds, authserver_iss=saved.authserver_iss,
+            access_token=token.access_token, refresh_token=token.refresh_token or "",
+            dpop_private_key=saved.dpop_private_key, dpop_authserver_nonce=nonce,
+            scope=token.scope, expires_at=expires_at,
+        )
+        await self.session_store.save_session(session)
+        return session
+
     # 0.1.0 validates the identity on callback; also bind refresh responses to
     # that identity before allowing the library to persist rotated credentials.
     async def _make_token_request(self, *args, **kwargs):
+        params = kwargs.get("params", {})
+        if "login_hint" in params and params["login_hint"] is None:
+            # The pinned SDK always includes login_hint in its PAR payload.
+            kwargs["params"] = {key: value for key, value in params.items() if key != "login_hint"}
         nonce, response = await super()._make_token_request(*args, **kwargs)
-        if kwargs.get("params", {}).get("grant_type") == "refresh_token" and response.is_success:
+        if params.get("grant_type") == "refresh_token" and response.is_success:
             if response.json().get("sub") != refresh_did.get():
                 raise OAuthTokenError("Refreshed account identity changed")
         return nonce, response
