@@ -782,12 +782,20 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
         account = '<a href="https://bsky.app/profile/' + escape(researcher["did"], quote=True) + '">@' + escape(researcher["handle"]) + '</a>' if researcher.get("did") else "No ATProto account linked yet."
         orcid = ('ORCID iD: <a href="https://orcid.org/' + escape(researcher["orcid"], quote=True) + '">' +
                  escape(researcher["orcid"]) + '</a> (self-provided, not verified)') if researcher.get("orcid") else ""
-        confirmed_on = affiliation.verified_date(researcher)
-        affiliation_note = ("Institutional email confirmed on " + confirmed_on if confirmed_on
-                            else "Self-reported affiliation" if researcher.get("institution") else "")
+        institution = researcher.get("institution", "")
+        affiliation_badge = ""
+        if institution:
+            confirmed = bool(affiliation.verified_date(researcher))
+            badge_class = "affiliation-badge" if confirmed else "affiliation-badge affiliation-badge--self-reported"
+            label, icon = ("Affiliation confirmed", "✓") if confirmed else ("Self-reported affiliation", "i")
+            affiliation_badge = (
+                f' <span class="{badge_class}" tabindex="0" role="img" aria-label="{label}">'
+                f'<span aria-hidden="true">{icon}</span>'
+                f'<span class="affiliation-tooltip" aria-hidden="true">{label}</span></span>'
+            )
         return render_public("researcher.html", {"ID": escape(identifier), "NAME": escape(researcher["name"]),
-            "INSTITUTION": escape(researcher.get("institution", "")), "ACCOUNT": account, "ORCID": orcid,
-            "AFFILIATION_NOTE": escape(affiliation_note),
+            "INSTITUTION": escape(institution), "ACCOUNT": account, "ORCID": orcid,
+            "AFFILIATION_BADGE": affiliation_badge,
             "AFFILIATIONS": directory_html(labs, "labs"), "PUBLICATIONS": ""})
 
     @app.get("/labs/{identifier}/")
