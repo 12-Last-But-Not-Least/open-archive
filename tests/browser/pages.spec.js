@@ -73,7 +73,11 @@ for (const state of ['signed-out', 'new-user', 'member', 'owner', 'admin']) {
     await accountReady(page);
     await expect(page.locator(mock.signedIn ? '#account' : '#login')).toBeVisible();
     await capture(page, info, `account-${state}`);
-    if (mock.signedIn) {
+    const labFormRequiresProfile = await page.locator('#lab-create-panel').count() > 0;
+    if (mock.signedIn && labFormRequiresProfile && !mock.profile) {
+      await expect(page.getByText('Add a lab', {exact: true})).toBeHidden();
+    }
+    if (mock.signedIn && (!labFormRequiresProfile || mock.profile)) {
       await page.getByText('Add a lab', {exact: true}).click();
       await expect(page.locator('#lab-name')).toBeVisible();
       await capture(page, info, `account-${state}-add-lab`);
@@ -132,7 +136,7 @@ test('create a profile without publications', async ({page, mock}, info) => {
   await page.goto('/account/');
   await accountReady(page);
   test.skip(await page.locator('#profile-edit').count() === 0, 'Profile form was added in this revision.');
-  await page.locator('#account summary').filter({hasText: 'Create or edit your researcher profile'}).click();
+  await page.locator('details:has(> #profile-edit) > summary').click();
   await page.getByLabel('Your name', {exact: true}).fill('New Researcher');
   await page.getByLabel('Institution', {exact: true}).first().fill('Example University');
   await capture(page, info, 'profile-create');

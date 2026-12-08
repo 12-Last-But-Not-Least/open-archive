@@ -32,77 +32,87 @@
       </form>
     </dialog>
     <div id="account" hidden>
-      <p id="identity"></p>
-      <p id="profile"></p>
-      <form id="orcid-form" hidden>
-        <label for="orcid">ORCID iD (optional)</label>
-        <input id="orcid" placeholder="0000-0002-1825-0097" maxlength="100" autocomplete="off">
-        <button type="submit">Save ORCID iD</button>
-        <button id="orcid-search" type="button" hidden>Find papers by ORCID iD</button>
-        <p class="note">Shown publicly on your profile as self-provided. Open Archive doesn't verify that you own this ORCID iD.</p>
-      </form>
-      <p id="setup-guidance"></p>
-      <button id="remove-profile" type="button" hidden>Remove researcher profile</button>
-      <button id="logout" type="button">Sign out</button>
-      <details>
-        <summary>Create or edit your researcher profile</summary>
-        <form id="profile-edit">
-          <p><label for="profile-name">Your name</label> <input id="profile-name" required minlength="2" maxlength="120"></p>
-          <div class="institution-field"><label for="profile-institution">Institution</label> <input id="profile-institution" maxlength="200"><div id="profile-institution-picker"></div></div>
-          <button type="submit">Save profile</button>
-        </form>
-        <section id="affiliation-email" hidden>
-          <h3>Institutional email</h3>
-          <p id="affiliation-email-status" role="status"></p>
-          <form id="affiliation-email-send" hidden>
-            <label for="institutional-email">Institutional email address</label>
-            <input id="institutional-email" type="email" required maxlength="254">
-            <button type="submit">Send code</button>
-            <p class="note">Your email address stays private. Your profile shows the date it was confirmed.</p>
+      <section aria-labelledby="public-profile-title">
+        <h2 id="public-profile-title">Public profile</h2>
+        <p class="note">Your page in Open Archive shows your name, institution, labs, and publications.</p>
+        <p id="profile" hidden></p>
+        <details class="account-disclosure">
+          <summary id="profile-editor-label">Create public profile</summary>
+          <form id="profile-edit">
+            <p><label for="profile-name">Your name</label> <input id="profile-name" required minlength="2" maxlength="120"></p>
+            <div class="institution-field"><label for="profile-institution">Institution</label> <input id="profile-institution" maxlength="200"><div id="profile-institution-picker"></div></div>
+            <button type="submit">Save profile</button>
           </form>
-          <form id="affiliation-email-confirm" hidden>
-            <label for="affiliation-code">Verification code</label>
-            <input id="affiliation-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" required>
-            <button type="submit">Confirm code</button>
+          <section id="affiliation-email" hidden>
+            <h3>Institutional email</h3>
+            <p id="affiliation-email-status" role="status"></p>
+            <form id="affiliation-email-send" hidden>
+              <label for="institutional-email">Institutional email address</label>
+              <input id="institutional-email" type="email" required maxlength="254">
+              <button type="submit">Send code</button>
+            </form>
+            <form id="affiliation-email-confirm" hidden>
+              <label for="affiliation-code">Verification code</label>
+              <input id="affiliation-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" required>
+              <button type="submit">Confirm code</button>
+            </form>
+            <form id="affiliation-email-remove" hidden>
+              <button type="submit">Remove email confirmation</button>
+            </form>
+          </section>
+          <form id="orcid-form" hidden>
+            <label for="orcid">ORCID iD (optional)</label>
+            <input id="orcid" placeholder="0000-0002-1825-0097" maxlength="100" autocomplete="off">
+            <button type="submit">Save ORCID iD</button>
+            <p class="note">Shown on your public profile as self-reported.</p>
           </form>
-          <form id="affiliation-email-remove" hidden>
-            <button type="submit">Remove email confirmation</button>
-          </form>
-        </section>
-      </details>
-      <section><h2>Your labs</h2><div id="my-labs"></div></section>
-      <details>
-        <summary>Add a lab</summary>
-        <p>Create your researcher profile first so you appear as a member of your lab.</p>
-        <form id="lab-create">
-          <p><label for="lab-name">Lab name</label> <input id="lab-name" required maxlength="200"></p>
-          <div class="institution-field"><label for="lab-institution">Institution</label> <input id="lab-institution" required maxlength="200"><div id="lab-institution-picker"></div></div>
-          <p><label for="lab-about">Description</label> <textarea id="lab-about" maxlength="2000"></textarea></p>
-          <p><label for="lab-email">Contact email</label> <input id="lab-email" type="email" maxlength="254"></p>
-          <button type="submit">Add lab</button>
-        </form>
-      </details>
-      <section>
-        <div class="section-heading"><h2>Your publications</h2> <button id="refresh" type="button">Refresh</button></div>
-        <button id="remove-all" type="button" disabled>Remove all papers</button>
-        <p id="publications-status" role="status"></p>
-        <div id="own-papers"></div>
+          <button id="remove-profile" type="button" hidden>Remove public profile</button>
+        </details>
       </section>
-      <section>
-        <h2 id="add-papers-title" tabindex="-1">Add papers</h2>
+      <section aria-labelledby="account-labs-title">
+        <h2 id="account-labs-title">Your labs</h2>
+        <div id="my-labs"></div>
+        <details id="lab-create-panel" class="account-disclosure" hidden>
+          <summary>Add a lab</summary>
+          <form id="lab-create">
+            <p><label for="lab-name">Lab name</label> <input id="lab-name" required maxlength="200"></p>
+            <div class="institution-field"><label for="lab-institution">Institution</label> <input id="lab-institution" required maxlength="200"><div id="lab-institution-picker"></div></div>
+            <p><label for="lab-about">Description</label> <textarea id="lab-about" maxlength="2000"></textarea></p>
+            <p><label for="lab-email">Contact email</label> <input id="lab-email" type="email" maxlength="254"></p>
+            <button type="submit">Add lab</button>
+          </form>
+        </details>
+      </section>
+      <section aria-labelledby="account-publications-title">
+        <h2 id="account-publications-title">Your publications</h2>
+        <h3 id="add-papers-title" tabindex="-1">Add papers</h3>
         <p id="paper-profile-guidance" class="note">Save a researcher name before adding papers. <a id="set-paper-profile-name" href="#profile-name">Set your researcher name</a> or search for a paper and choose your name from its author list.</p>
         <form id="search">
           <label for="author">Author or paper</label>
           <input id="author" name="query" placeholder="Name, title, or DOI" required maxlength="1000">
           <button id="find-papers" type="submit" disabled>Find papers</button>
+          <button id="orcid-search" type="button" hidden>Find papers by ORCID iD</button>
         </form>
         <div id="author-choices"></div>
         <form id="import">
           <div id="suggestions"></div>
-          <p>Selected papers will be added publicly to your ATProto account.</p>
-          <button id="add" type="submit" disabled>Add selected papers</button>
+          <div id="import-actions" hidden>
+            <p class="note">Selected papers will be added to your public ATProto account.</p>
+            <button id="add" type="submit" disabled>Add selected papers</button>
+          </div>
         </form>
+        <div class="section-heading account-published">
+          <h3>Published papers</h3>
+          <button id="refresh" type="button">Refresh</button>
+        </div>
+        <p id="publications-status" role="status"></p>
+        <div id="own-papers"></div>
+        <button id="remove-all" type="button" disabled hidden>Remove all papers</button>
       </section>
+      <div class="account-session">
+        <p id="identity"></p>
+        <button id="logout" type="button">Sign out</button>
+      </div>
     </div>
   </main>
 </body>

@@ -1064,7 +1064,9 @@ def test_lab_ownership_transfer_concurrent_requests(setup):
 def test_affiliation_email_optional_and_disabled(setup):
     client, _, network, _ = setup
     login(client, network)
-    assert client.get("/api/session").json()["affiliationEmail"] == {"available": False, "confirmedOn": None}
+    assert client.get("/api/session").json()["affiliationEmail"] == {
+        "available": False, "confirmedOn": None, "codePending": False,
+    }
     result = client.post("/api/profile/affiliation-email", json={"email": "test@ucsd.edu"}, headers=headers(client))
     assert result.status_code == 400
 
@@ -1097,7 +1099,9 @@ def test_affiliation_email_confirms_only_the_saved_institution(tmp_path, monkeyp
         assert "Self-reported affiliation" in client.get(public_path).text
         assert client.get("/api/session").json()["affiliationEmail"]["available"]
         assert client.post(endpoint, json={"email": "test@ucsd.edu.other.org"}, headers=token).status_code == 400
+        assert not client.get("/api/session").json()["affiliationEmail"]["codePending"]
         assert client.post(endpoint, json={"email": address}, headers=token).status_code == 200
+        assert client.get("/api/session").json()["affiliationEmail"]["codePending"]
         assert client.post(endpoint, json={"email": address}, headers=token).status_code == 429
         assert len(emails) == 1
         code = emails[0].split()[5].rstrip(".")
@@ -1110,6 +1114,7 @@ def test_affiliation_email_confirms_only_the_saved_institution(tmp_path, monkeyp
             assert other.post(endpoint + "/confirm", json={"code": code}, headers=other_token).status_code == 400
         result = client.post(endpoint + "/confirm", json={"code": code}, headers=token)
         assert result.status_code == 200
+        assert not client.get("/api/session").json()["affiliationEmail"]["codePending"]
         assert client.post(endpoint + "/confirm", json={"code": code}, headers=token).status_code == 400
         assert "Institutional email confirmed on " + result.json()["confirmedOn"] in client.get(public_path).text
         for path in (public_path, "/data/site.json", "/api/session"):

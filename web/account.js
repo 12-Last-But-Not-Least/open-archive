@@ -139,12 +139,13 @@ function institutionPicker(input, box, id) {
     close();
   }
 
-  function search(event) {
+  function search(delay = 200) {
     close();
     const query = input.value.trim().replace(/\s+/g, " ");
-    if (event.isComposing || query.length > 80 || /@|:\/\//.test(query) ||
+    if (query.length > 80 || /@|:\/\//.test(query) ||
         (query.match(/[\p{L}\p{N}]/gu) || []).length < 3) return;
     const requested = generation;
+    feedback.textContent = "Looking up institutions…";
     timer = setTimeout(async () => {
       try {
         const {institutions} = await api("/api/institutions/search", "POST", {query});
@@ -170,10 +171,13 @@ function institutionPicker(input, box, id) {
       } catch {
         if (requested === generation) feedback.textContent = "Suggestions unavailable. You can keep the name you typed.";
       }
-    }, 300);
+    }, delay);
   }
-  input.addEventListener("input", search);
-  input.addEventListener("compositionend", search);
+  input.addEventListener("input", event => { if (!event.isComposing) search(); });
+  input.addEventListener("change", () => {
+    if (document.activeElement === input && list.hidden) search();
+  });
+  input.addEventListener("compositionend", () => search());
   // Preserve the feedback height on blur so clicking Save does not shift the button.
   input.addEventListener("blur", () => close(false));
   input.addEventListener("keydown", event => {
@@ -181,9 +185,10 @@ function institutionPicker(input, box, id) {
     if (event.key === "Escape") {
       if (!list.hidden) event.preventDefault();
       close();
-    } else if (event.key === "Enter" && active >= 0) {
+    } else if (event.key === "Enter") {
       event.preventDefault();
-      select(rows[active]);
+      if (active >= 0) select(rows[active]);
+      else if (list.hidden) search(0);
     } else if (rows.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       event.preventDefault();
       if (active >= 0) rows[active].setAttribute("aria-selected", "false");
@@ -196,6 +201,23 @@ function institutionPicker(input, box, id) {
   });
 }
 
+function showProfile() {
+  const profile = session.researcher;
+  $("#profile").replaceChildren();
+  $("#profile").hidden = !profile;
+  $("#profile-name").value = profile?.name || "";
+  $("#profile-institution").value = profile?.institution || "";
+  $("#profile-editor-label").textContent = profile ? "Edit public profile" : "Create public profile";
+  $("#remove-profile").hidden = !profile;
+  $("#lab-create-panel").hidden = !profile;
+  if (profile) {
+    const link = node("a", profile.name);
+    link.href = "/researchers/" + encodeURIComponent(profile.id) + "/";
+    $("#profile").append(link);
+  }
+  showOrcid();
+}
+
 function showOrcid() {
   $("#orcid-form").hidden = !session?.researcher;
   $("#orcid").value = session?.researcher?.orcid || "";
@@ -203,10 +225,10 @@ function showOrcid() {
 }
 
 function showAffiliationEmail() {
-  const {available, confirmedOn} = session.affiliationEmail || {};
+  const {available, confirmedOn, codePending} = session.affiliationEmail || {};
   $("#affiliation-email").hidden = !available && !confirmedOn;
   $("#affiliation-email-send").hidden = !available;
-  $("#affiliation-email-confirm").hidden = !available;
+  $("#affiliation-email-confirm").hidden = !available || !codePending;
   $("#affiliation-email-remove").hidden = !confirmedOn;
   $("#affiliation-email-status").textContent = confirmedOn ? "Institutional email confirmed on " + confirmedOn : "";
 }
@@ -225,13 +247,19 @@ for (const [action, method, field, key, message] of [
     button.disabled = true;
     api(path, method, input ? {[key]: input.value.trim()} : undefined).then(result => {
       if (input) input.value = "";
-      if (action !== "send") {
-        session.affiliationEmail.confirmedOn = result.confirmedOn || null;
-        showAffiliationEmail();
-      }
+      session.affiliationEmail.codePending = action === "send";
+      if (action !== "send") session.affiliationEmail.confirmedOn = result.confirmedOn || null;
+      showAffiliationEmail();
       if (message) feedback.textContent = message;
       if (action === "send") $("#affiliation-code").focus();
-    }).catch(error => { feedback.textContent = error.message; }).finally(() => { button.disabled = false; });
+    }).catch(async error => {
+      const latest = await api("/api/session").catch(() => null);
+      if (latest?.affiliationEmail) {
+        session.affiliationEmail = latest.affiliationEmail;
+        showAffiliationEmail();
+      }
+      feedback.textContent = error.message;
+    }).finally(() => { button.disabled = false; });
   });
 }
 
@@ -284,15 +312,11 @@ function renderAuthorChoices(query) {
         try {
           const data = await api("/api/profile/author", "POST", {paperId: choice.paperId, name: choice.name, index: choice.index});
           session.researcher = data.researcher;
-          showOrcid();
+          showProfile();
           await renderInvitation();
           await loadLabs();
           selectionName = data.researcher.name;
           $("#author").value = selectionName;
-          const link = node("a", selectionName);
-          link.href = "/researchers/" + encodeURIComponent(data.researcher.id) + "/";
-          $("#profile").replaceChildren(link);
-          $("#remove-profile").hidden = false;
           status("Searching…");
           const version = ++searchVersion;
           try {
@@ -329,7 +353,6 @@ function renderSuggestions() {
   target.replaceChildren();
   const existing = new Set(publications.flatMap(keys));
   const added = paper => keys(paper).some(key => existing.has(key));
-  if (!suggestions.length) target.append(node("p", "No suggestions yet. Search by name, title, or DOI."));
   for (const paper of suggestions) {
     const row = node("div");
     row.className = "publication";
@@ -367,6 +390,7 @@ function renderSuggestions() {
 function updateAddButton() {
   const hasName = Boolean(session?.researcher?.name);
   $("#paper-profile-guidance").hidden = hasName;
+  $("#import-actions").hidden = suggestions.length === 0;
   $("#add").disabled = removingAll || !hasName || !pdsLoaded || !document.querySelector('input[name="paper"]:checked:not(:disabled)');
 }
 
@@ -418,7 +442,8 @@ async function refreshPublications() {
     $("#own-papers").replaceChildren();
     $("#publications-status").textContent = error.message;
   }
-  $("#remove-all").disabled = removingAll || !pdsLoaded || !publications.length;
+  $("#remove-all").hidden = !pdsLoaded || !publications.length;
+  $("#remove-all").disabled = removingAll || $("#remove-all").hidden;
   renderSuggestions();
 }
 
@@ -448,22 +473,9 @@ async function load() {
   if (!session.user) return;
   updateAddButton();
   await loadLabs();
-  $("#profile-name").value = session.researcher?.name || "";
-  $("#profile-institution").value = session.researcher?.institution || "";
-  $("#setup-guidance").textContent = session.researcher
-    ? "Next: create a lab or join with an invitation, then add your papers. Your public lab page collects its members’ publications."
-    : "Start by opening Create or edit your researcher profile below. Save your name before creating or joining a lab; no publication is required.";
+  showProfile();
   $("#identity").textContent = "@" + session.user.handle;
-  $("#profile").replaceChildren();
-  $("#remove-profile").hidden = !session.researcher;
   $("#author").value = session.researcher?.name || "";
-  if (session.researcher) {
-    const link = node("a", session.researcher.name);
-    link.href = "/researchers/" + encodeURIComponent(session.researcher.id) + "/";
-    $("#profile").append(link);
-    $("#author").value = session.researcher.name;
-  }
-  showOrcid();
   showAffiliationEmail();
   if (searchKind !== "papertrail") {
     searchKind = "";
@@ -779,7 +791,11 @@ async function loadLabs() {
   const {labs} = await api("/api/my-labs");
   const target = $("#my-labs");
   target.replaceChildren();
-  if (!labs.length) target.append(node("p", "Create a lab or join using an invitation from its admin."));
+  if (!labs.length) {
+    target.append(node("p", session.researcher
+      ? "Create a lab or join using an invitation."
+      : "Create your public profile to start or join a lab."));
+  }
   for (const lab of labs) {
     const section = node("section");
     const heading = node("h3");

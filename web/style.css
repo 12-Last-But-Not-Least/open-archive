@@ -157,7 +157,18 @@ fieldset { min-width: 0; margin: .75rem 0; padding: .75rem 1rem; }
 fieldset label { display: block; }
 #my-labs input[readonly] { width: 100%; }
 summary { color: var(--prussian-blue); font-weight: 600; cursor: pointer; }
-#account > details, #login { margin-top: 1rem; padding: 1.25rem; border: 1px solid var(--alabaster-grey); border-radius: .6rem; }
+#account .account-disclosure, #login { margin-top: 1rem; padding: 1.25rem; border: 1px solid var(--alabaster-grey); border-radius: .6rem; }
+#status:empty, #publications-status:empty, #affiliation-email-status:empty { margin: 0; }
+.account-published { margin-top: 1.75rem; }
+.account-session {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+  margin-top: 2.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--alabaster-grey);
+}
 .sign-in-help { margin-top: 1rem; font-size: .925rem; }
 
 #lab-invitation, #invitation-dialog {

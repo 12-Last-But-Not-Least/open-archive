@@ -80,11 +80,17 @@ class AffiliationEmail:
             # A timed-out request may still deliver an email, so keep its code valid.
             raise HTTPException(503, "Email delivery could not be confirmed. If no code arrives, try again in a minute.") from None
 
+    def pending_challenge(self, did, institution):
+        challenge = self.database.get("affiliation:challenge:" + did)
+        if challenge and challenge["institution"] == normalized_name(institution) and challenge["expires"] > time.time():
+            return challenge
+        return None
+
     def confirm(self, did, institution, code):
         key = "affiliation:challenge:" + did
-        challenge = self.database.get(key)
-        now = int(time.time())
-        if not challenge or challenge["institution"] != normalized_name(institution) or challenge["expires"] <= now:
+        challenge = self.pending_challenge(did, institution)
+        now = time.time()
+        if not challenge:
             raise HTTPException(400, "Request a new code before trying again.")
         if not secrets.compare_digest(challenge["digest"], hashlib.sha256(code.encode()).hexdigest()):
             challenge["attempts"] -= 1
