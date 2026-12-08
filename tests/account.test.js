@@ -10,6 +10,7 @@ function account() {
       setAttribute(name, value) {this[name] = value;},
       removeAttribute(name) { delete this[name]; },
       showModal() {this.open = true;},
+      focus() { this.focused = true; },
       addEventListener(type, fn) { this.listeners[type] = fn; },
       replaceChildren(...children) { this.children = children; },
       append(...children) { this.children.push(...children); }};
@@ -40,6 +41,47 @@ function search(ui) {
   ui.get("#search").listeners.submit({preventDefault() { prevented = true; }, submitter: {disabled: false}});
   assert.equal(prevented, true, "search must prevent page navigation");
 }
+
+test("PaperTrail offers only new papers across pages and leaves them unchecked", async () => {
+  const ui = account();
+  const existing = {id: "n2d", arxivId: "2606.14083", title: "Existing"};
+  const fresh = {id: "doi:10.1000/new", doi: "10.1000/new", title: "New"};
+  const pages = [{papers: [existing], cursor: "next"}, {papers: [fresh, fresh], page: "preview", cursor: null}];
+  ui.context.publicationFixture = existing;
+  ui.run("publications = [publicationFixture]");
+  ui.context.confirm = message => { assert.match(message, /One PaperTrail paper/); return true; };
+  ui.context.api = async (path, method) => {
+    assert.equal(path, "/api/papers/papertrail");
+    assert.equal(method, "POST");
+    return pages.shift();
+  };
+  await ui.run("offerPaperTrail(searchVersion)");
+  assert.equal(pages.length, 0);
+  const rows = ui.get("#suggestions").children;
+  assert.equal(rows.length, 1);
+  const box = rows[0].children[0].children[0];
+  assert.equal(box.value, fresh.id);
+  assert.equal(box["data-papertrail-page"], "preview");
+  assert.equal(box.checked, false);
+  assert.equal(ui.get("#add-papers-title").focused, true);
+});
+
+test("empty, existing-only, unavailable and dismissed PaperTrail previews leave the page alone", async () => {
+  for (const scenario of ["empty", "existing", "unavailable", "dismissed"]) {
+    const ui = account();
+    ui.run('publications = [{doi: "10.1000/old"}]');
+    let prompts = 0;
+    ui.context.confirm = () => { prompts++; return false; };
+    ui.context.api = async () => {
+      if (scenario === "unavailable") throw new Error("PDS offline");
+      return {papers: scenario === "empty" ? [] : [{doi: scenario === "existing" ? "10.1000/old" : "10.1000/new"}]};
+    };
+    await ui.run("offerPaperTrail(searchVersion)");
+    assert.equal(prompts, scenario === "dismissed" ? 1 : 0, scenario);
+    assert.equal(ui.get("#suggestions").children.length, 0);
+    assert.equal(ui.get("#status").textContent, undefined);
+  }
+});
 
 test("a new author search replaces old results and does not select papers", async () => {
   const ui = account();

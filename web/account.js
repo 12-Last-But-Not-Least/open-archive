@@ -305,6 +305,7 @@ function renderSuggestions() {
     checkbox.type = "checkbox";
     checkbox.name = "paper";
     checkbox.value = paper.id;
+    if (paper.papertrailPage) checkbox.setAttribute("data-papertrail-page", paper.papertrailPage);
     checkbox.disabled = added(paper) || !pdsLoaded;
     // ORCID results are this researcher's own papers, so they start selected; a matching name alone is not enough.
     checkbox.checked = !checkbox.disabled && searchKind === "orcid";
@@ -319,7 +320,11 @@ function renderSuggestions() {
     if (affiliated.length) row.append(node("p", "Affiliations: " + affiliated.map(detail => detail.name + " — " + detail.affiliation).join("; ")));
     const year = new Date(paper.publishedAt).getUTCFullYear();
     if (Number.isFinite(year)) row.append(node("p", "Published " + year));
+    if (paper.dateNote) row.append(node("p", paper.dateNote));
     row.append(paperLink({...paper, title: "View paper"}));
+    if (paper.papertrailUrl && paper.papertrailUrl !== paper.url) {
+      row.append(document.createTextNode(" · "), paperLink({url: paper.papertrailUrl, title: "View on PaperTrail"}));
+    }
     if (added(paper)) row.append(node("p", "Already added"));
     target.append(row);
   }
@@ -395,7 +400,10 @@ async function run(button, action) {
 }
 
 async function load() {
+  const version = searchVersion;
   session = await api("/api/session");
+  const signedIn = Boolean(session.user && location.hash === "#signed-in");
+  if (signedIn) history.replaceState(history.state, "", location.pathname + location.search);
   $("#login").hidden = Boolean(session.user);
   $("#account").hidden = !session.user;
   status("");
@@ -423,10 +431,52 @@ async function load() {
     $("#author").value = session.researcher.name;
   }
   showOrcid();
-  searchKind = "";
-  ({papers: suggestions} = await api("/api/suggestions"));
+  if (searchKind !== "papertrail") {
+    searchKind = "";
+    ({papers: suggestions} = await api("/api/suggestions"));
+  }
   selectionName = session.researcher?.name || "";
   await refreshPublications();
+  if (signedIn && pdsLoaded) void offerPaperTrail(version);
+}
+
+async function offerPaperTrail(version) {
+  const known = new Set();
+  const candidates = [];
+  const seen = new Set();
+  let cursor = null;
+  try {
+    do {
+      seen.add(cursor);
+      const data = await api("/api/papers/papertrail", "POST", {cursor});
+      if (version !== searchVersion) return;
+      for (const paper of data.papers) {
+        const ids = keys(paper);
+        if (ids.some(id => known.has(id))) continue;
+        candidates.push({...paper, papertrailPage: data.page});
+        ids.forEach(id => known.add(id));
+      }
+      cursor = data.cursor;
+    } while (cursor && !seen.has(cursor));
+  } catch {
+    // A discovery outage must not interrupt sign-in or an ordinary paper search.
+  }
+  if (!candidates.length) return;
+  const invitation = $("#invitation-dialog");
+  if (invitation.open) await new Promise(resolve => invitation.addEventListener("close", resolve, {once: true}));
+  if (version !== searchVersion || !pdsLoaded) return;
+  const existing = new Set(publications.flatMap(keys));
+  const pending = candidates.filter(paper => !keys(paper).some(id => existing.has(id)));
+  if (!pending.length) return;
+  const message = pending.length === 1 ? "One PaperTrail paper is available. Review it for import?"
+    : pending.length + " PaperTrail papers are available. Review them for import?";
+  if (!confirm(message)) return;
+  searchVersion++;
+  searchKind = "papertrail";
+  suggestions = pending;
+  $("#author-choices").replaceChildren();
+  renderSuggestions();
+  $("#add-papers-title").focus();
 }
 
 $("#login").addEventListener("submit", event => {
@@ -537,12 +587,19 @@ $("#import").addEventListener("submit", event => {
   run(event.submitter, async () => {
     const papers = [...document.querySelectorAll('input[name="paper"]:checked:not(:disabled)')].map(input => ({
       id: input.value,
+      papertrailPage: input.dataset.papertrailPage,
     }));
     if (!papers.length) { status("Select at least one paper."); return; }
     status("Adding papers…");
-    const data = await api("/api/publications", "POST", {papers});
-    await refreshPublications();
-    const failed = data.results.filter(result => result.status === "failed").length;
+    let failed = 0;
+    try {
+      for (let start = 0; start < papers.length; start += 20) {
+        const data = await api("/api/publications", "POST", {papers: papers.slice(start, start + 20)});
+        failed += data.results.filter(result => result.status === "failed").length;
+      }
+    } finally {
+      await refreshPublications();
+    }
     status(failed ? `${failed} paper(s) could not be added. You can retry them.` : "Papers added to your account.");
   });
 });
