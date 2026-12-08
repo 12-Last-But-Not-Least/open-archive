@@ -196,6 +196,88 @@ function renderPublications(papers, target, failures) {
   }
 }
 
+function renderPagedPublications(papers, target, failures) {
+  const form = document.querySelector("#publication-search");
+  const input = document.querySelector("#publication-query");
+  const controls = document.querySelector("#publication-pagination");
+  const count = document.querySelector("#publication-count");
+  const previous = document.querySelector("#publication-previous");
+  const next = document.querySelector("#publication-next");
+  if (!form || !input || !controls || !count || !previous || !next) {
+    renderPublications(papers, target, failures);
+    return;
+  }
+  const pageSize = 50;
+  let page = 0;
+  let filtered = papers;
+  form.hidden = false;
+  function renderPage() {
+    const totalPages = Math.ceil(filtered.length / pageSize);
+    const start = page * pageSize;
+    const visible = filtered.slice(start, start + pageSize);
+    if (!filtered.length && input.value.trim()) {
+      target.replaceChildren(element("p", "No matching publications."));
+    } else {
+      renderPublications(visible, target, failures);
+    }
+    const first = filtered.length ? start + 1 : 0;
+    const last = start + visible.length;
+    count.textContent =
+      `Showing ${first.toLocaleString()}–${last.toLocaleString()} ` +
+      `of ${filtered.length.toLocaleString()}. ` +
+      `Page ${totalPages ? page + 1 : 0} of ${totalPages.toLocaleString()}.`;
+    previous.disabled = page === 0;
+    next.disabled = page + 1 >= totalPages;
+    controls.hidden = filtered.length === 0;
+  }
+
+  function applySearch() {
+    const query = input.value.normalize("NFC").trim().toLowerCase();
+    filtered = query
+      ? papers.filter(paper => [
+          paper.title,
+          ...(paper.authors || []),
+          paper.doi,
+          paper.arxivId,
+          paper.venue,
+        ].some(value =>
+          String(value || "").normalize("NFC").toLowerCase().includes(query)
+        ))
+      : papers;
+    page = 0;
+    renderPage();
+  }
+  form.onsubmit = event => {
+    event.preventDefault();
+    applySearch();
+  };
+  previous.onclick = () => {
+    if (page === 0) return;
+    page--;
+    renderPage();
+  };
+  next.onclick = () => {
+    if ((page + 1) * pageSize >= filtered.length) return;
+    page++;
+    renderPage();
+  };
+  applySearch();
+}
+
+function hidePublicationControls() {
+  const form = document.querySelector("#publication-search");
+  const controls = document.querySelector("#publication-pagination");
+  if (form) {
+    form.hidden = true;
+    form.onsubmit = null;
+  }
+  if (controls) controls.hidden = true;
+  for (const id of ["publication-previous", "publication-next"]) {
+    const button = document.querySelector("#" + id);
+    if (button) button.onclick = null;
+  }
+}
+
 function renderProfile(config, page, id, root, apiRoot) {
   if (!["researcher", "lab"].includes(page)) return;
   const entry = config[page === "researcher" ? "researchers" : "labs"].find(item => item.id === id);
@@ -322,7 +404,7 @@ async function start() {
         const researchers = config.researchers.filter(researcher => researcher.did && (page !== "researcher" || researcher.id === id) && (!memberIds || memberIds.includes(researcher.id)));
         const {papers: accountPapers, failures} = await refreshPublications(researchers, config.collection);
         const papers = mergePublications([], filterPublications(accountPapers, page, id, memberIds, memberJoinDates));
-        renderPublications(papers, target, failures);
+        renderPagedPublications(papers, target, failures);
         if (!researchers.length) status.textContent = "No publications added yet.";
         else if (failures) {
           const unavailable = failures === researchers.length ? "Publication servers unavailable." : "Some accounts unavailable.";
@@ -330,6 +412,7 @@ async function start() {
         } else if (!papers.length) status.textContent = "No ATProto publications added yet.";
         else status.textContent = "";
       } catch {
+        hidePublicationControls();
         target.replaceChildren();
         status.textContent = "Publications unavailable. Try Refresh again.";
       } finally {
@@ -340,6 +423,7 @@ async function start() {
     button.addEventListener("click", refresh);
     await refresh();
   } catch {
+    hidePublicationControls();
     target.replaceChildren();
     status.textContent = "Publications unavailable. Reload the page to try again.";
     button.disabled = true;

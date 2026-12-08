@@ -45,6 +45,7 @@ jobs:
         run: npm run test:browser
         env:
           PLAYWRIGHT_APP_DIR: .local/preview-app
+          PLAYWRIGHT_PREVIEW_VERSION: ${{ matrix.version }}
       - name: Upload screenshots and interactive report
         if: always()
         uses: actions/upload-artifact@v4

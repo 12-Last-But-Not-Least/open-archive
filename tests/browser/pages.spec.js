@@ -1,4 +1,4 @@
-import {test, expect, capture, accountReady, paper} from './fixtures.js';
+import {test, expect, capture, accountReady, paper, researcher, lab} from './fixtures.js';
 
 test('home and account help', async ({page, mock}, info) => {
   await page.goto('/');
@@ -140,3 +140,93 @@ test('create a profile without publications', async ({page, mock}, info) => {
   await expect(page.locator('#status')).toHaveText('Profile saved.');
   await expect(page.locator('#profile')).toHaveText('New Researcher');
 });
+
+
+for (const path of ['/publications/', `/labs/${lab.id}/`]) {
+  test(`publication search and pagination: ${path}`, async ({page, mock}) => {
+    test.skip(process.env.PLAYWRIGHT_PREVIEW_VERSION === 'before', 'Pagination is introduced by this PR.');
+    const records = Array.from({length: 125}, (_, i) => ({
+      uri: `at://${researcher.did}/io.github.12-last-but-not-least.publication/paper-${i}`,
+      value: {
+        ...paper,
+        $type: 'io.github.12-last-but-not-least.publication',
+        title: `Test paper ${i}`,
+        doi: `10.1234/load-${i}`,
+        url: `https://example.test/papers/${i}`,
+        publishedAt: new Date(Date.UTC(2025, 0, 1 + i)).toISOString(),
+      },
+    }));
+    await page.route(
+      'https://pds.example.test/xrpc/com.atproto.repo.listRecords**',
+      route => {
+        const url = new URL(route.request().url());
+        const offset = Number(url.searchParams.get('cursor') || 0);
+        const end = Math.min(offset + 100, records.length);
+        const response = {records: records.slice(offset, end)};
+        if (end < records.length) response.cursor = String(end);
+        return route.fulfill({json: response});
+      }
+    );
+    await page.goto(path);
+    const articles = page.locator('#publication-list article.publication');
+    const count = page.locator('#publication-count');
+    const previous = page.getByRole('button', {name: 'Previous', exact: true});
+    const next = page.getByRole('button', {name: 'Next', exact: true});
+    const query = page.getByLabel('Search publications');
+    const search = page.getByRole('button', {name: 'Search', exact: true});
+    const refresh = page.getByRole('button', {name: 'Refresh', exact: true});
+    await expect(articles).toHaveCount(50);
+    await expect(count).toContainText('Showing 1–50 of 125');
+    await expect(previous).toBeDisabled();
+    const firstPage = await articles.locator('h3 a').evaluateAll(
+      links => links.map(link => link.href)
+    );
+    await next.click();
+    await expect(count).toContainText('Showing 51–100 of 125');
+    await expect(articles).toHaveCount(50);
+    const secondPage = await articles.locator('h3 a').evaluateAll(
+      links => links.map(link => link.href)
+    );
+    expect(new Set([...firstPage, ...secondPage]).size).toBe(100);
+    await next.click();
+    await expect(count).toContainText('Showing 101–125 of 125');
+    await expect(articles).toHaveCount(25);
+    await expect(next).toBeDisabled();
+    await previous.click();
+    await expect(count).toContainText('Showing 51–100 of 125');
+    await expect(articles).toHaveCount(50);
+    await query.fill('TEST PAPER 0');
+    await search.click();
+    await expect(articles).toHaveCount(1);
+    await expect(articles.first()).toContainText('Test paper 0');
+    await expect(count).toContainText('Page 1 of 1');
+    await query.fill('does-not-exist');
+    await search.click();
+    await expect(articles).toHaveCount(0);
+    await expect(page.locator('#publication-list'))
+      .toContainText('No matching publications.');
+    await query.fill('');
+    await search.click();
+    await expect(articles).toHaveCount(50);
+    await expect(count).toContainText('Showing 1–50 of 125');
+    await query.fill('Test paper');
+    await search.click();
+    await next.click();
+    await expect(count).toContainText('Showing 51–100 of 125');
+    await refresh.click();
+    await expect(count).toContainText('Showing 1–50 of 125');
+    await expect(query).toHaveValue('Test paper');
+    mock.error = true;
+    await refresh.click();
+    await expect(page.locator('#sync-status'))
+      .toContainText('Publications unavailable');
+    await expect(page.locator('#publication-search')).toBeHidden();
+    await expect(page.locator('#publication-pagination')).toBeHidden();
+    await expect(articles).toHaveCount(0);
+    mock.error = false;
+    await refresh.click();
+    await expect(page.locator('#publication-search')).toBeVisible();
+    await expect(articles).toHaveCount(50);
+    await expect(count).toContainText('Showing 1–50 of 125');
+  });
+}

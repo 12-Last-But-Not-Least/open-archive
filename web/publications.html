@@ -16,7 +16,21 @@
     <section aria-labelledby="publications-heading">
       <div class="section-heading"><h1 id="publications-heading">Publications</h1> <button id="refresh" type="button">Refresh</button></div>
       <p id="sync-status" role="status"></p>
+      <form id="publication-search" hidden>
+        <label for="publication-query">Search publications</label>
+        <input
+          id="publication-query"
+          type="search"
+          placeholder="Title, author, or DOI"
+        >
+        <button type="submit">Search</button>
+      </form>
       <div id="publication-list" aria-live="polite">{{PUBLICATIONS}}</div>
+      <div id="publication-pagination" hidden>
+        <p id="publication-count" role="status"></p>
+        <button id="publication-previous" type="button">Previous</button>
+        <button id="publication-next" type="button">Next</button>
+      </div>
     </section>
   </main>
   <footer><a href="https://github.com/12-Last-But-Not-Least/open-archive">Source code</a></footer>
