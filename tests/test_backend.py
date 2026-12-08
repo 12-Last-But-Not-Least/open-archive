@@ -1111,10 +1111,16 @@ def test_affiliation_email_confirms_only_the_saved_institution(tmp_path, monkeyp
         result = client.post(endpoint + "/confirm", json={"code": code}, headers=token)
         assert result.status_code == 200
         assert client.post(endpoint + "/confirm", json={"code": code}, headers=token).status_code == 400
-        assert "Institutional email confirmed on " + result.json()["confirmedOn"] in client.get(public_path).text
+        public_profile = client.get(public_path).text
+        assert 'class="affiliation-badge" tabindex="0" role="img" aria-label="Affiliation confirmed"' in public_profile
+        assert "✓" in public_profile
+        assert result.json()["confirmedOn"] not in public_profile
+        assert client.get("/api/session").json()["affiliationEmail"]["confirmedOn"] == result.json()["confirmedOn"]
         for path in (public_path, "/data/site.json", "/api/session"):
             assert address not in client.get(path).text
         assert client.put("/api/profile", json={**profile, "institution": "Another institution"}, headers=token).status_code == 200
         assert client.put("/api/profile", json=profile, headers=token).status_code == 200
-        assert "Self-reported affiliation" in client.get(public_path).text
+        public_profile = client.get(public_path).text
+        assert "Self-reported affiliation" in public_profile
+        assert 'class="affiliation-badge"' not in public_profile
         assert client.get("/api/session").json()["affiliationEmail"]["confirmedOn"] is None

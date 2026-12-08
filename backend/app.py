@@ -782,11 +782,15 @@ def create_app(*, directory=None, origin=None, oauth_factory=make_client, search
         orcid = ('ORCID iD: <a href="https://orcid.org/' + escape(researcher["orcid"], quote=True) + '">' +
                  escape(researcher["orcid"]) + '</a> (self-provided, not verified)') if researcher.get("orcid") else ""
         confirmed_on = affiliation.verified_date(researcher)
-        affiliation_note = ("Institutional email confirmed on " + confirmed_on if confirmed_on
-                            else "Self-reported affiliation" if researcher.get("institution") else "")
+        affiliation_badge = (
+            ' <span class="affiliation-badge" tabindex="0" role="img" aria-label="Affiliation confirmed">'
+            '<span aria-hidden="true">✓</span>'
+            '<span class="affiliation-tooltip" aria-hidden="true">Affiliation confirmed</span></span>'
+        ) if confirmed_on else ""
+        affiliation_note = "Self-reported affiliation" if researcher.get("institution") and not confirmed_on else ""
         return render_public("researcher.html", {"ID": escape(identifier), "NAME": escape(researcher["name"]),
             "INSTITUTION": escape(researcher.get("institution", "")), "ACCOUNT": account, "ORCID": orcid,
-            "AFFILIATION_NOTE": escape(affiliation_note),
+            "AFFILIATION_BADGE": affiliation_badge, "AFFILIATION_NOTE": escape(affiliation_note),
             "AFFILIATIONS": directory_html(labs, "labs"), "PUBLICATIONS": ""})
 
     @app.get("/labs/{identifier}/")
