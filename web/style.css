@@ -84,6 +84,12 @@ nav :focus-visible { outline-color: var(--orange); }
   line-height: 1;
   cursor: help;
 }
+.affiliation-badge--self-reported {
+  border: 1px solid #687287;
+  background: transparent;
+  color: #505b70;
+  font-family: Georgia, serif;
+}
 .affiliation-tooltip {
   position: absolute;
   z-index: 1;
