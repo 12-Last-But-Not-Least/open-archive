@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {safeURL, normalizeRecord, mergePublications, filterPublications, publicationMonth, readPublications, refreshPublications} from "../web/app.js";
+import {abstractParts, safeURL, normalizeRecord, mergePublications, filterPublications, publicationMonth, readPublications, refreshPublications} from "../web/app.js";
 
 const researcher = {id: "bryce-hackel", did: "did:plc:rqu4asr46qcalfx5b2mxqzvx"};
 const collection = "io.github.12-last-but-not-least.publication";
@@ -115,4 +115,22 @@ test("lab feed includes only publications strictly after a member's join month a
   assert.deepEqual(merged.map(paper => paper.doi), ["10.1234/after", "10.1234/coauthored", "10.1234/legacy"]);
   // Personal researcher profile still shows all of Alice's papers.
   assert.equal(filterPublications(papers, "researcher", "alice", ["alice", "bob", "legacy"], joinDates).length, 4);
+});
+
+test("LaTeX links in an arXiv abstract become links", () => {
+  const abstract = "will be fully open-sourced at \\href{https://ucsdarclab.github.io/n2d-glove/}{this https URL}.";
+  assert.deepEqual(abstractParts(abstract), [
+    "will be fully open-sourced at ",
+    {text: "this https URL", url: "https://ucsdarclab.github.io/n2d-glove/"},
+    ".",
+  ]);
+  assert.deepEqual(abstractParts("Code: \\url{https://example.com/a\\_b\\#c} and more"), [
+    "Code: ", {text: "https://example.com/a_b#c", url: "https://example.com/a_b#c"}, " and more",
+  ]);
+});
+
+test("abstract links that are not public HTTPS stay as plain text", () => {
+  assert.deepEqual(abstractParts("See \\href{http://example.com}{this http URL}."), ["See ", "http://example.com", "."]);
+  assert.deepEqual(abstractParts("\\href{javascript:alert(1)}{click}"), ["javascript:alert(1)"]);
+  assert.deepEqual(abstractParts("No links here."), ["No links here."]);
 });
