@@ -7,6 +7,26 @@ export function safeURL(value) {
   } catch { return null; }
 }
 
+// arXiv abstracts keep the author's LaTeX links, e.g. \href{https://...}{this https URL}.
+const LATEX_LINK = /\\href\s*\{([^{}\s]+)\}\s*\{([^{}]*)\}|\\url\s*\{([^{}\s]+)\}/g;
+
+// Split an abstract into plain strings and {text, url} links. Only public HTTPS links
+// become links; any other target is kept as plain text so no information is lost.
+export function abstractParts(abstract) {
+  const parts = [];
+  let last = 0;
+  for (const match of abstract.matchAll(LATEX_LINK)) {
+    if (match.index > last) parts.push(abstract.slice(last, match.index));
+    const target = (match[1] ?? match[3]).replace(/\\([%#&_~$])/g, "$1");
+    const url = safeURL(target);
+    const label = match[2]?.trim() || target;
+    parts.push(url ? {text: label, url} : target);
+    last = match.index + match[0].length;
+  }
+  if (last < abstract.length) parts.push(abstract.slice(last));
+  return parts;
+}
+
 export function publicationKey(paper) {
   if (paper.arxivId) return "arxiv:" + paper.arxivId.replace(/v\d+$/, "");
   if (paper.doi) return "doi:" + paper.doi.toLowerCase().replace(/^https:\/\/doi\.org\//, "");
@@ -189,7 +209,9 @@ function renderPublications(papers, target, failures) {
     article.append(links);
     if (paper.abstract) {
       const details = element("details");
-      details.append(element("summary", "Abstract"), element("p", paper.abstract));
+      const abstract = element("p");
+      abstract.append(...abstractParts(paper.abstract).map(part => typeof part === "string" ? part : link(part.text, part.url)));
+      details.append(element("summary", "Abstract"), abstract);
       article.append(details);
     }
     target.append(article);
